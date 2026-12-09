@@ -2,7 +2,6 @@ import { useRouter } from 'expo-router';
 import { useCallback } from 'react';
 
 import { buildQuestionPrompt } from '@/features/selection/actions';
-import { trackQuestionSent } from '@/lib/funnel';
 import { useAskStore } from '@/store/ask-store';
 import { useChatStore } from '@/store/chat-store';
 import { useSelectionStore } from '@/store/selection-store';
@@ -34,16 +33,20 @@ export function useSendQuestion(): (text: string, prompt?: string) => boolean {
       const sub = useSubscriptionStore.getState();
       const ask = useAskStore.getState();
 
+      // A second tap (the question stays in the box) updates the held question but never stacks a
+      // second Premium screen or permission sheet.
       if (!sub.canAsk()) {
+        const showing = ask.paywallOpen || ask.pending?.blocker === 'paywall';
         ask.setPending({ text: trimmed, prompt: fullPrompt, blocker: 'paywall' });
-        router.push({ pathname: '/paywall', params: { source: 'ask' } });
+        if (!showing) router.push({ pathname: '/paywall', params: { source: 'ask' } });
         return false;
       }
 
       if (!ask.aiConsent) {
         if (ask.consentLoaded) {
+          const showing = ask.pending?.blocker === 'consent' && !ask.pending.awaitingLoad;
           ask.setPending({ text: trimmed, prompt: fullPrompt, blocker: 'consent' });
-          router.push('/ai-consent');
+          if (!showing) router.push('/ai-consent');
         } else {
           // The saved answer isn't read yet (a tap in the first instants after launch): useAskFlow sends
           // the question, or opens the sheet, once it is.
@@ -52,8 +55,8 @@ export function useSendQuestion(): (text: string, prompt?: string) => boolean {
         return false;
       }
 
+      if (ask.pending) ask.setPending(null); // this send replaces any question still held
       sub.recordAsk();
-      trackQuestionSent();
       send(trimmed, fullPrompt);
       return true;
     },

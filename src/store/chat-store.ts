@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { create } from 'zustand';
 
 import { AiAccessError, generate, responseToText, type StructuredResponse } from '@/lib/api';
+import { trackQuestionAnswered } from '@/lib/funnel';
 import { createConversation, listConversations, loadConversation, updateConversation } from '@/lib/conversations';
 import { formatReference } from '@/features/selection/actions';
 import { useAskStore } from '@/store/ask-store';
@@ -47,6 +48,8 @@ type ChatState = {
   messages: ChatMessage[];
   isGenerating: boolean;
   conversationId: string | null;
+  /** The assistant message answering the free question (the upgrade card goes under it only). */
+  freeAnswerId: string | null;
   /** Adds the user message, shows a pending reply, fills it from the AI seam, then saves (if signed in). */
   send: (display: string, prompt?: string) => void;
   /** Clear the chat without touching saved data (used on sign-out). */
@@ -112,6 +115,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     messages: [],
     isGenerating: false,
     conversationId: null,
+    freeAnswerId: null,
 
     send: (display, prompt) => {
       const text = display.trim();
@@ -119,6 +123,8 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       const userMessage: ChatMessage = { id: makeId(), role: 'user', text, prompt: (prompt ?? text).trim() };
       const pendingId = makeId();
+      // Sent on the free question: its answer is the one the upgrade card goes under.
+      if (!useSubscriptionStore.getState().isPremium) set({ freeAnswerId: pendingId });
 
       set((s) => ({
         messages: [...s.messages, userMessage, { id: pendingId, role: 'assistant', pending: true }],
@@ -135,6 +141,8 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       generate(apiMessages, currentContext())
         .then((response) => {
+          // Not if the reader started a new chat or opened another while it loaded (it's never shown).
+          if (get().messages.some((m) => m.id === pendingId)) trackQuestionAnswered();
           set((s) => ({
             messages: s.messages.map((m) => (m.id === pendingId ? { id: m.id, role: 'assistant', response } : m)),
             isGenerating: false,

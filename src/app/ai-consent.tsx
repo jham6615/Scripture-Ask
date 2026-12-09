@@ -1,13 +1,13 @@
 import { useRouter } from 'expo-router';
 import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
 import { useEffect, useRef } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PRIVACY_POLICY_URL } from '@/constants/legal';
 import { Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { trackConsent } from '@/lib/funnel';
+import { trackConsent, trackConsentShown } from '@/lib/funnel';
 import { useAskStore } from '@/store/ask-store';
 
 /**
@@ -24,28 +24,35 @@ export default function AiConsentScreen() {
   const answered = useRef(false);
 
   // Closed without answering (swipe down): drop the held question, as with "Not now".
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    trackConsentShown();
+    return () => {
       if (answered.current) return;
+      trackConsent('dismissed');
       const { pending, setPending } = useAskStore.getState();
       if (pending?.blocker === 'consent') setPending(null);
-    },
-    [],
-  );
+    };
+  }, []);
+
+  // On web a reload can leave this page with nothing behind it.
+  const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
   const agree = () => {
     answered.current = true;
     trackConsent('agreed');
     setAiConsent(true); // useAskFlow sends the held question
-    router.back();
+    close();
   };
 
   const decline = () => {
     answered.current = true;
     trackConsent('declined');
     useAskStore.getState().setPending(null);
-    router.back();
+    close();
   };
+
+  // Large text sizes: the explanation scrolls and the buttons stay on screen.
+  const { height } = useWindowDimensions();
 
   const openPrivacy = () =>
     void openBrowserAsync(PRIVACY_POLICY_URL, { presentationStyle: WebBrowserPresentationStyle.AUTOMATIC });
@@ -61,39 +68,49 @@ export default function AiConsentScreen() {
         },
       ]}
     >
-      <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Before your first question</Text>
-      <Text style={[styles.body, { color: theme.text }]}>
-        Easy Bible’s answers are written by OpenAI. When you ask, your question, the earlier messages in that chat,
-        and the passage you’re reading are sent to OpenAI to write the answer.
-      </Text>
-      <Text style={[styles.body, { color: theme.textSecondary }]}>
-        To suggest questions, the app also sends OpenAI the chapter or verses you’re reading and your device’s
-        language. Your name and email are never sent, and OpenAI doesn’t use this to train its models.
-      </Text>
-      <Pressable onPress={openPrivacy} hitSlop={8} accessibilityRole="link">
-        <Text style={[styles.link, { color: theme.textSecondary }]}>Privacy policy</Text>
-      </Pressable>
+      <ScrollView style={{ maxHeight: height * 0.55, flexGrow: 0 }} contentContainerStyle={styles.scrollBody}>
+        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Before your first question</Text>
+        <Text style={[styles.body, { color: theme.text }]}>
+          Easy Bible’s answers are written by OpenAI. When you ask, your question, the earlier messages in that
+          chat, the passage you’re reading and your device’s language are sent to OpenAI to write the answer.
+        </Text>
+        <Text style={[styles.body, { color: theme.textSecondary }]}>
+          To suggest questions, the app also sends OpenAI the chapter or verses you’re reading and your device’s
+          language. Your name and email are never sent, and OpenAI doesn’t use this to train its models.
+        </Text>
+        <Pressable onPress={openPrivacy} hitSlop={8} accessibilityRole="link">
+          <Text style={[styles.link, { color: theme.textSecondary }]}>Privacy policy</Text>
+        </Pressable>
+      </ScrollView>
 
       <Pressable
         onPress={agree}
         accessibilityRole="button"
         style={[styles.primary, { backgroundColor: theme.text }]}
       >
-        <Text style={[styles.primaryText, { color: theme.background }]}>Agree & ask</Text>
+        <Text style={[styles.primaryText, { color: theme.background }]} maxFontSizeMultiplier={BUTTON_MAX_SCALE}>
+          Agree & ask
+        </Text>
       </Pressable>
       <Pressable onPress={decline} accessibilityRole="button" style={styles.secondary} hitSlop={8}>
-        <Text style={[styles.secondaryText, { color: theme.textSecondary }]}>Not now</Text>
+        <Text style={[styles.secondaryText, { color: theme.textSecondary }]} maxFontSizeMultiplier={BUTTON_MAX_SCALE}>
+          Not now
+        </Text>
       </Pressable>
     </View>
   );
 }
 
+// The buttons grow with Dynamic Type, but not so much that they push off the sheet.
+const BUTTON_MAX_SCALE = 1.4;
+
 const styles = StyleSheet.create({
   container: { paddingHorizontal: Spacing.four, gap: Spacing.three },
+  scrollBody: { gap: Spacing.three },
   title: { fontSize: 24, fontWeight: '700' },
   body: { fontSize: 16, lineHeight: 23 },
   link: { fontSize: 14, textDecorationLine: 'underline' },
-  primary: { height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', marginTop: Spacing.two },
+  primary: { minHeight: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', marginTop: Spacing.two },
   primaryText: { fontSize: 17, fontWeight: '700' },
   secondary: { alignItems: 'center', paddingVertical: Spacing.two },
   secondaryText: { fontSize: 15, fontWeight: '600' },

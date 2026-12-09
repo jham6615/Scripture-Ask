@@ -2,11 +2,19 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import { resyncFunnel } from '@/lib/funnel';
 import { identifyUser } from '@/lib/revenuecat';
 import { supabase } from '@/lib/supabase';
 import { useAnnotationsStore } from '@/store/annotations-store';
 import { useChatStore } from '@/store/chat-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
+
+// Tie RevenueCat to the account, then move this install's funnel milestones onto it.
+function identify(userId: string | null) {
+  void identifyUser(userId).then((ok) => {
+    if (ok && userId) resyncFunnel();
+  });
+}
 
 type AuthContextValue = {
   session: Session | null;
@@ -31,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const account = realAccount(data.session);
       setSession(account);
       setLoading(false);
-      identifyUser(account?.user.id ?? null);
+      identify(account?.user.id ?? null);
       if (account) {
         useChatStore.getState().resumeLatest();
         // Pull cross-platform premium (web Stripe / Supabase entitlements) for this account.
@@ -50,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       setSession(nextSession);
       // Tie RevenueCat purchases to the account (or revert to anonymous on sign-out).
-      identifyUser(nextSession?.user.id ?? null);
+      identify(nextSession?.user.id ?? null);
       // Resume saved conversations on sign-in; clear them on sign-out.
       if (nextSession) {
         useChatStore.getState().resumeLatest();

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
-import { buildQuestionPrompt, formatReference, selectedText } from '@/features/selection/actions';
+import { buildQuestionPrompt, formatReference, questionReference, selectedText } from '@/features/selection/actions';
 import { useTheme } from '@/hooks/use-theme';
 import { getDeviceLanguageName } from '@/lib/locale';
 import { useReaderStore } from '@/store/reader-store';
@@ -57,7 +57,7 @@ export function SuggestionCards({ onSelect }: Props) {
     if (onSelect(q, makePrompt(q)) !== false && items.includes(q)) useSuggestionsStore.getState().refresh();
   };
 
-  const shown = items.length > 0 ? items : STARTERS_ENABLED ? starterQuestions(!!selection, reference) : [];
+  const shown = items.length > 0 ? items : STARTERS_ENABLED ? starterQuestions(!!selection, selection ? questionReference(selection) : reference) : [];
 
   if (shown.length === 0 && loading) {
     return (

@@ -6,6 +6,7 @@
 // use) and a `kind`, and the Edge Function meters it server-side: the free question, the premium check
 // and the daily abuse caps all live there, so they hold even if this client is modified.
 
+import { getDeviceLanguageName } from '@/lib/locale';
 import { supabase } from '@/lib/supabase';
 
 export type ApiRole = 'user' | 'assistant';
@@ -252,19 +253,21 @@ async function callAI(
 }
 
 /** Sentence telling the AI what passage the user is on — appended as a second system message. */
-function buildContextLine(context?: ChatContext): string | null {
-  if (!context?.reference && !context?.selection) return null;
+function buildContextLine(context?: ChatContext): string {
+  // The model sometimes drifts into another language (an English question answered in Spanish was seen
+  // in testing); name the device language as a tie-breaker. The question's own language still wins.
+  const language = `Write your whole reply in the language of the user's latest message. Their device is set to ${getDeviceLanguageName()}.`;
+  if (!context?.reference && !context?.selection) return language;
   const headline = context.selection
     ? `The user is reading ${context.reference ?? context.selection} and has highlighted ${context.selection}.`
     : `The user is currently reading ${context.reference}.`;
-  return `${headline} Treat their question as being about this passage unless they clearly mean something else.`;
+  return `${headline} Treat their question as being about this passage unless they clearly mean something else. ${language}`;
 }
 
 /** Generate a structured reply for the conversation. */
 export async function generate(messages: ApiMessage[], context?: ChatContext): Promise<StructuredResponse> {
   const sys: ChatMsg[] = [{ role: 'system', content: CHAT_SYSTEM_PROMPT }];
-  const ctx = buildContextLine(context);
-  if (ctx) sys.push({ role: 'system', content: ctx });
+  sys.push({ role: 'system', content: buildContextLine(context) });
   // Non-Latin scripts (CJK, Arabic) cost 2-3× the tokens per sentence — 1800 proved too tight for
   // Korean answers (they truncated mid-paragraph), so give the model real headroom to finish.
   const out = await callAI([...sys, ...messages], 0.7, 3500, 'chat');

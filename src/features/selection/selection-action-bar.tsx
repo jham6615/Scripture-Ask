@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HighlightPalette, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
-import { buildQuestionPrompt, formatReference } from '@/features/selection/actions';
+import { buildQuestionPrompt, formatReference, questionReference } from '@/features/selection/actions';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { HIGHLIGHT_COLORS } from '@/lib/annotations';
@@ -72,7 +72,7 @@ export function SelectionActionBar({ top }: { top: number }) {
   };
 
   const onAsk = () => {
-    const question = `What does ${formatReference(selection)} mean?`;
+    const question = `What does ${questionReference(selection)} mean?`;
     // The question text is English; ask for the answer in the reader's own language.
     const language = getDeviceLanguageName();
     const prompt = buildQuestionPrompt(selection, question);
@@ -126,7 +126,9 @@ export function SelectionActionBar({ top }: { top: number }) {
           hitSlop={6}
           style={[styles.askPill, { backgroundColor: theme.text, opacity: isGenerating ? 0.4 : 1 }]}
         >
-          <Text style={[styles.askText, { color: theme.background }]}>Ask</Text>
+          <Text style={[styles.askText, { color: theme.background }]} maxFontSizeMultiplier={LABEL_MAX_SCALE}>
+            Ask
+          </Text>
         </Pressable>
 
         {HIGHLIGHT_COLORS.map((color) => (
@@ -167,22 +169,32 @@ export function SelectionActionBar({ top }: { top: number }) {
           hitSlop={6}
           style={styles.action}
         >
-          <Text style={[styles.actionText, { color: theme.text }]}>Note</Text>
+          <Text style={[styles.actionText, { color: theme.text }]} maxFontSizeMultiplier={LABEL_MAX_SCALE}>
+            Note
+          </Text>
         </Pressable>
 
         <Pressable onPress={onCopy} hitSlop={6} style={styles.action}>
-          <Text style={[styles.actionText, { color: copied ? theme.textSecondary : theme.text }]}>
-            {copied ? 'Copied' : 'Copy'}
+          <Text
+            style={[styles.actionText, styles.copyText, { color: copied ? theme.textSecondary : theme.text }]}
+            maxFontSizeMultiplier={LABEL_MAX_SCALE}
+          >
+            {copied ? '✓' : 'Copy'}
           </Text>
         </Pressable>
 
         <Pressable accessibilityLabel="Clear selection" onPress={clearSelection} hitSlop={6} style={styles.action}>
-          <Text style={[styles.actionText, { color: theme.textSecondary }]}>✕</Text>
+          <Text style={[styles.actionText, { color: theme.textSecondary }]} maxFontSizeMultiplier={LABEL_MAX_SCALE}>
+            ✕
+          </Text>
         </Pressable>
       </View>
     </View>
   );
 }
+
+// Labels grow with Dynamic Type only a little, so the bar keeps fitting a 375pt-wide iPhone.
+const LABEL_MAX_SCALE = 1.1;
 
 const styles = StyleSheet.create({
   slot: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 20 },
@@ -215,4 +227,6 @@ const styles = StyleSheet.create({
   askPill: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4 },
   askText: { fontSize: 14, fontWeight: '700' },
   actionText: { fontSize: 14, fontWeight: '600' },
+  // Same width for "Copy" and its "✓" so the bar doesn't jump.
+  copyText: { minWidth: 35, textAlign: 'center' },
 });

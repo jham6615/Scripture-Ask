@@ -67,16 +67,10 @@ export function ChatPanel(props: Props) {
     if (onSend(draft)) setDraft('');
   };
 
-  // After the free answer: the newest answer gets an upgrade card under it.
+  // After the free answer: an upgrade card under that answer (not under an older, paid one that a
+  // lapsed subscriber reopens).
+  const freeAnswerId = useChatStore((s) => s.freeAnswerId);
   const showUpgradeOffer = !isPremium && freeLeft === 0 && !isGenerating;
-  let lastAnswerId: string | null = null;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role === 'assistant') {
-      if (m.response?.content) lastAnswerId = m.id;
-      break;
-    }
-  }
   const openPremium = (source: 'hint' | 'upgrade_card') => router.push({ pathname: '/paywall', params: { source } });
 
   // Web only: Enter submits, Shift+Enter inserts a newline (standard chat UX). We attach a real
@@ -147,7 +141,7 @@ export function ChatPanel(props: Props) {
                 key={item.id}
                 message={item}
                 onAskQuestion={onSend}
-                onUpgrade={showUpgradeOffer && item.id === lastAnswerId ? () => openPremium('upgrade_card') : undefined}
+                onUpgrade={showUpgradeOffer && item.id === freeAnswerId ? () => openPremium('upgrade_card') : undefined}
               />
             ),
           )}

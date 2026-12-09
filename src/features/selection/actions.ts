@@ -10,6 +10,13 @@ export function formatReference(selection: Selection): string {
   return `${bookName} ${chapter} · ${sorted.length} verses`;
 }
 
+/** For question text: like formatReference, but verses that aren't next to each other are listed ("John 3:1, 3"). */
+export function questionReference(selection: Selection): string {
+  const sorted = [...selection.verses].sort((a, b) => a - b);
+  const contiguous = sorted.every((v, i) => i === 0 || v === sorted[i - 1] + 1);
+  return contiguous ? formatReference(selection) : `${selection.bookName} ${selection.chapter}:${sorted.join(', ')}`;
+}
+
 export function selectedText(selection: Selection): string {
   const book = getBook(DEFAULT_TRANSLATION, selection.bookId);
   const chapter = book?.chapters.find((c) => c.chapter === selection.chapter);
