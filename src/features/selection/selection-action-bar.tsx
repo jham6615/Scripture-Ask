@@ -5,20 +5,24 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HighlightPalette, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
-import { formatReference } from '@/features/selection/actions';
+import { buildQuestionPrompt, formatReference } from '@/features/selection/actions';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { HIGHLIGHT_COLORS } from '@/lib/annotations';
+import { getDeviceLanguageName } from '@/lib/locale';
 import { loadChapterVerses } from '@/lib/bible/versions';
 import { chapterKey, useAnnotationsStore } from '@/store/annotations-store';
+import { useAskStore } from '@/store/ask-store';
+import { useChatStore } from '@/store/chat-store';
 import { useNoteEditorStore } from '@/store/note-editor-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useVersionStore } from '@/store/versions-store';
 
 /**
- * Floating toolbar shown while verses are selected: highlight colors, note, copy, clear —
- * YouVersion-style. Highlighting and notes need an account (tap routes to sign-in); copy works
- * for everyone. Anchored below the reader header so it never fights the chat sheet or keyboard.
+ * Floating toolbar shown while verses are selected: Ask, highlight colors, note, copy, clear —
+ * YouVersion-style. "Ask" sends a question about the selected verses to the chat (one tap to an
+ * answer). Highlighting and notes need an account (tap routes to sign-in); copy and Ask work for
+ * everyone. Anchored below the reader header so it never fights the chat sheet or keyboard.
  */
 export function SelectionActionBar({ top }: { top: number }) {
   const theme = useTheme();
@@ -36,6 +40,8 @@ export function SelectionActionBar({ top }: { top: number }) {
     selection ? s.chapters[chapterKey(selection.bookId, selection.chapter)]?.highlights : undefined,
   );
   const openNoteEditor = useNoteEditorStore((s) => s.open);
+  // One question at a time, like the cards and the chat box.
+  const isGenerating = useChatStore((s) => s.isGenerating);
 
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,10 +65,18 @@ export function SelectionActionBar({ top }: { top: number }) {
   /** Highlights and notes are account data; route signed-out users to sign-in instead. */
   const requireAuth = (fn: () => void) => () => {
     if (!session) {
-      router.push('/auth');
+      router.push({ pathname: '/auth', params: { reason: 'save' } });
       return;
     }
     fn();
+  };
+
+  const onAsk = () => {
+    const question = `What does ${formatReference(selection)} mean?`;
+    // The question text is English; ask for the answer in the reader's own language.
+    const language = getDeviceLanguageName();
+    const prompt = buildQuestionPrompt(selection, question);
+    useAskStore.getState().ask(question, language === 'English' ? prompt : `${prompt}\n\nPlease answer in ${language}.`);
   };
 
   const onCopy = async () => {
@@ -104,6 +118,17 @@ export function SelectionActionBar({ top }: { top: number }) {
           { backgroundColor: theme.background, borderColor: theme.backgroundSelected },
         ]}
       >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ask about the selected verses"
+          onPress={onAsk}
+          disabled={isGenerating}
+          hitSlop={6}
+          style={[styles.askPill, { backgroundColor: theme.text, opacity: isGenerating ? 0.4 : 1 }]}
+        >
+          <Text style={[styles.askText, { color: theme.background }]}>Ask</Text>
+        </Pressable>
+
         {HIGHLIGHT_COLORS.map((color) => (
           <Pressable
             key={color}
@@ -164,10 +189,11 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
+    // Tight spacing so Ask + 6 colors (+ remove) + Note + Copy + ✕ fit a 375pt-wide iPhone.
+    gap: 5,
     borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: 10,
     paddingVertical: Spacing.two,
     // Soft shadow so it reads as floating above the text (matches PickerDropdown).
     shadowColor: '#000',
@@ -176,7 +202,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 8,
   },
-  dot: { width: 22, height: 22, borderRadius: 11 },
+  dot: { width: 20, height: 20, borderRadius: 10 },
   removeDot: {
     backgroundColor: 'transparent',
     borderWidth: 1.5,
@@ -184,7 +210,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   removeSlash: { fontSize: 14, fontWeight: '700', transform: [{ rotate: '15deg' }] },
-  divider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', marginHorizontal: Spacing.one },
+  divider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch' },
   action: { paddingHorizontal: Spacing.one, paddingVertical: Spacing.one },
+  askPill: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4 },
+  askText: { fontSize: 14, fontWeight: '700' },
   actionText: { fontSize: 14, fontWeight: '600' },
 });

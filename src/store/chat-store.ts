@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { AiAccessError, generate, responseToText, type StructuredResponse } from '@/lib/api';
 import { createConversation, listConversations, loadConversation, updateConversation } from '@/lib/conversations';
 import { formatReference } from '@/features/selection/actions';
+import { useAskStore } from '@/store/ask-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
@@ -76,7 +77,7 @@ function failureReply(err: unknown): StructuredResponse {
         return { summary: 'Your Premium is still activating. Please try again in a moment.', insights: [] };
       }
       sub.markFreeUsedUp();
-      router.push('/paywall');
+      router.push({ pathname: '/paywall', params: { source: 'server' } });
       return { summary: 'You’ve used your free question. Start Premium to keep asking.', insights: [] };
     }
     if (err.code === 'auth_required') {
@@ -141,6 +142,21 @@ export const useChatStore = create<ChatState>((set, get) => {
           void persist();
         })
         .catch((err: unknown) => {
+          // The server says the free question is used (this device didn't know: a reinstall, or the account
+          // used it elsewhere). Take the question back out of the chat, put it back in the box and hold it
+          // for the Premium screen, so it's sent on its own after a purchase instead of being lost.
+          if (err instanceof AiAccessError && err.code === 'paywall' && !useSubscriptionStore.getState().isPremium) {
+            useSubscriptionStore.getState().markFreeUsedUp();
+            set((s) => ({
+              messages: s.messages.filter((m) => m.id !== pendingId && m.id !== userMessage.id),
+              isGenerating: false,
+            }));
+            const ask = useAskStore.getState();
+            if (!ask.draft.trim()) ask.setDraft(text);
+            ask.setPending({ text, prompt: userMessage.prompt, blocker: 'paywall' });
+            router.push({ pathname: '/paywall', params: { source: 'server' } });
+            return;
+          }
           const response = failureReply(err);
           set((s) => ({
             messages: s.messages.map((m) => (m.id === pendingId ? { id: m.id, role: 'assistant', response } : m)),

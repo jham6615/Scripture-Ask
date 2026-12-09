@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,6 +7,7 @@ import { Spacing } from '@/constants/theme';
 import { AssistantMessage } from '@/features/chat/assistant-message';
 import { SuggestionCards } from '@/features/suggestions/suggestion-cards';
 import { useTheme } from '@/hooks/use-theme';
+import { useAskStore } from '@/store/ask-store';
 import { type ChatMessage, useChatStore } from '@/store/chat-store';
 import { FREE_QUESTION_LIMIT, useSubscriptionStore } from '@/store/subscription-store';
 
@@ -13,7 +15,8 @@ type Props =
   | {
       /** Mobile bottom-sheet layout. Conversation visibility + height are driven by the sheet snap. */
       mode: 'sheet';
-      onSend: (text: string, prompt?: string) => void;
+      /** Returns true when the question was sent (false when a gate held it, e.g. the Premium screen). */
+      onSend: (text: string, prompt?: string) => boolean;
       contextLabel?: string;
       /** When false (reveal/collapsed), the conversation is hidden so the panel hugs its content. */
       expanded: boolean;
@@ -25,7 +28,7 @@ type Props =
   | {
       /** Desktop column layout. Panel fills its container; conversation always visible and scrolls within. */
       mode: 'column';
-      onSend: (text: string, prompt?: string) => void;
+      onSend: (text: string, prompt?: string) => boolean;
       contextLabel?: string;
     };
 
@@ -37,7 +40,11 @@ export function ChatPanel(props: Props) {
   const isGenerating = useChatStore((s) => s.isGenerating);
   const isPremium = useSubscriptionStore((s) => s.isPremium);
   const freeUsed = useSubscriptionStore((s) => s.freeUsed);
-  const [draft, setDraft] = useState('');
+  const router = useRouter();
+  // The draft lives in the ask store so a question typed before the Premium screen or the AI
+  // permission sheet is still in the box afterwards (and is cleared once it's actually sent).
+  const draft = useAskStore((s) => s.draft);
+  const setDraft = useAskStore((s) => s.setDraft);
   const listRef = useRef<ScrollView>(null);
   // Desktop column: suggestions collapse once the conversation starts to give the messages more room.
   // Default open when no messages; auto-closes on the first send; user can re-open with the toggle.
@@ -57,9 +64,20 @@ export function ChatPanel(props: Props) {
 
   const onSendPress = () => {
     if (!canSend) return;
-    onSend(draft);
-    setDraft('');
+    if (onSend(draft)) setDraft('');
   };
+
+  // After the free answer: the newest answer gets an upgrade card under it.
+  const showUpgradeOffer = !isPremium && freeLeft === 0 && !isGenerating;
+  let lastAnswerId: string | null = null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'assistant') {
+      if (m.response?.content) lastAnswerId = m.id;
+      break;
+    }
+  }
+  const openPremium = (source: 'hint' | 'upgrade_card') => router.push({ pathname: '/paywall', params: { source } });
 
   // Web only: Enter submits, Shift+Enter inserts a newline (standard chat UX). We attach a real
   // DOM keydown listener (not RN's onKeyPress) because only the DOM event reliably exposes
@@ -125,7 +143,12 @@ export function ChatPanel(props: Props) {
             item.role === 'user' ? (
               <UserBubble key={item.id} message={item} />
             ) : (
-              <AssistantMessage key={item.id} message={item} onAskQuestion={onSend} />
+              <AssistantMessage
+                key={item.id}
+                message={item}
+                onAskQuestion={onSend}
+                onUpgrade={showUpgradeOffer && item.id === lastAnswerId ? () => openPremium('upgrade_card') : undefined}
+              />
             ),
           )}
         </ScrollView>
@@ -152,15 +175,21 @@ export function ChatPanel(props: Props) {
         <SuggestionCards onSelect={onSend} />
       ) : null}
 
-      {!isPremium && (
-        <Text style={[styles.freeHint, { color: theme.textSecondary }]}>
-          {freeLeft > 0
-            ? freeLeft === 1
-              ? 'Your first question is free'
-              : `${freeLeft} free questions to try it`
-            : 'Free question used. Tap send to unlock unlimited questions.'}
-        </Text>
-      )}
+      {/* Hidden while an answer is on its way, so it doesn't say "used" before the free answer arrives. */}
+      {!isPremium && !isGenerating ? (
+        freeLeft > 0 ? (
+          <Text style={[styles.freeHint, { color: theme.textSecondary }]}>
+            {freeLeft === 1 ? 'Ask anything. Your first question is free.' : `Ask anything. ${freeLeft} free questions left.`}
+          </Text>
+        ) : (
+          <Pressable onPress={() => openPremium('hint')} hitSlop={6} accessibilityRole="button">
+            <Text style={[styles.freeHint, { color: theme.textSecondary }]}>
+              Free question used ·{' '}
+              <Text style={[styles.freeHintLink, { color: theme.text }]}>See Premium</Text>
+            </Text>
+          </Pressable>
+        )
+      ) : null}
 
       <View style={styles.inputRow}>
         <TextInput
@@ -212,7 +241,8 @@ const styles = StyleSheet.create({
   bubbleRow: { flexDirection: 'row' },
   bubble: { maxWidth: '85%', borderRadius: 18, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
   bubbleText: { fontSize: 16, lineHeight: 22 },
-  freeHint: { fontSize: 12, textAlign: 'center', paddingTop: Spacing.two },
+  freeHint: { fontSize: 13, textAlign: 'center', paddingTop: Spacing.two },
+  freeHintLink: { fontWeight: '700', textDecorationLine: 'underline' },
   // Fills the gap between the cards and the input in the empty-state layout so the input
   // stays pinned to the bottom of the column even when there are no messages.
   emptySpacer: { flex: 1 },

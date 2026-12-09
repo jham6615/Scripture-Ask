@@ -1,6 +1,6 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +10,10 @@ import { Fonts, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import { startWebCheckout } from '@/lib/billing';
-import { getCurrentOffering, purchasePackage, purchasesReady, restorePurchases } from '@/lib/revenuecat';
+import { type PaywallSource, trackPaywallView, trackSignInFromPaywall } from '@/lib/funnel';
+import { getCurrentOffering, identifyUser, purchasePackage, purchasesReady, restorePurchases } from '@/lib/revenuecat';
+import { useAskStore } from '@/store/ask-store';
+import { useSubscriptionStore } from '@/store/subscription-store';
 
 type PlanId = 'annual' | 'monthly';
 
@@ -39,12 +42,18 @@ const WEB_PLANS: PlanView[] = [
   { id: 'monthly', label: 'Monthly', price: '$9.99', period: 'month' },
 ];
 
+// Reading and every translation are free for everyone, so the benefits are only about the AI.
 const BENEFITS = [
-  'Unlimited AI conversations',
-  'Every translation & language',
-  'First access to new features',
+  'Unlimited questions about any passage',
+  'Answers with sources and follow-up questions',
+  'Ask in your own language',
   'Support the mission',
 ];
+
+const PAYWALL_SOURCES: PaywallSource[] = ['ask', 'hint', 'upgrade_card', 'account', 'server'];
+
+/** How long to let the sign-in sheet close before opening the App Store sheet. */
+const AFTER_SIGN_IN_DELAY_MS = 400;
 
 const openLegal = (href: string) =>
   void openBrowserAsync(href, { presentationStyle: WebBrowserPresentationStyle.AUTOMATIC });
@@ -113,6 +122,29 @@ export default function PaywallScreen() {
   // the moment of purchase — that account is the source of truth and unlocks premium on every platform
   // (including the server-side AI check).
   const signedIn = !!session;
+  const params = useLocalSearchParams<{ source?: string }>();
+
+  // Funnel: count the view (once per open) with what opened it.
+  useEffect(() => {
+    const source = PAYWALL_SOURCES.find((s) => s === params.source) ?? 'other';
+    trackPaywallView(source);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
+  }, []);
+
+  // While this screen is open, useAskFlow waits; once it closes after a purchase, the held question is
+  // sent. Leaving without buying drops the held question (its text stays in the chat box).
+  // `mounted` lets the async purchase / sign-in steps stop if the screen was closed meanwhile.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    useAskStore.getState().setPaywallOpen(true);
+    return () => {
+      mounted.current = false;
+      const { pending, setPending, setPaywallOpen } = useAskStore.getState();
+      if (pending?.blocker === 'paywall' && !useSubscriptionStore.getState().isPremium) setPending(null);
+      setPaywallOpen(false);
+    };
+  }, []);
 
   const isWeb = Platform.OS === 'web';
   const ready = purchasesReady();
@@ -121,10 +153,12 @@ export default function PaywallScreen() {
   const [selected, setSelected] = useState<PlanId>('annual');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     if (isWeb || !ready) return;
     let active = true;
+    setLoading(true);
     getCurrentOffering()
       .then(nativePlans)
       .then((list) => {
@@ -137,18 +171,31 @@ export default function PaywallScreen() {
     return () => {
       active = false;
     };
-  }, [isWeb, ready]);
+  }, [isWeb, ready, loadAttempt]);
 
   const plans = isWeb ? WEB_PLANS : nativeList;
   const plan = plans.find((p) => p.id === selected) ?? plans[0];
 
-  const ctaLabel = signedIn ? 'Subscribe' : 'Sign in to subscribe';
+  const ctaLabel = signedIn ? 'Subscribe' : 'Create account to subscribe';
+
+  // Signed-out taps on Subscribe / Restore open sign-in first. Remember what they were doing so it
+  // carries on by itself once they're signed in (no second tap on this screen).
+  const afterSignIn = useRef<'subscribe' | 'restore' | null>(null);
+  const goSignIn = (intent: 'subscribe' | 'restore') => {
+    afterSignIn.current = intent;
+    trackSignInFromPaywall();
+    // Restoring means they already have an account (every purchase needs one): plain sign-in.
+    if (intent === 'restore') router.push('/auth');
+    else router.push({ pathname: '/auth', params: { reason: 'premium' } });
+  };
+
+  const NOT_IDENTIFIED = 'Couldn’t reach the App Store. Check your connection and try again.';
 
   // Web: hand off to Stripe Checkout (full-page redirect). On success Stripe returns the browser to
   // PUBLIC_SITE_URL/?checkout=success, where the app refreshes the entitlement and unlocks premium.
   const subscribeWeb = async () => {
     if (!signedIn) {
-      router.push('/auth'); // must be signed in to subscribe; returns here after sign-in
+      goSignIn('subscribe'); // must be signed in to subscribe; carries on here after sign-in
       return;
     }
     if (!plan) return;
@@ -163,14 +210,24 @@ export default function PaywallScreen() {
   };
 
   const subscribe = async () => {
-    if (!signedIn) {
-      router.push('/auth'); // must be signed in to subscribe; returns here after sign-in
+    if (!session) {
+      goSignIn('subscribe'); // must be signed in to subscribe; carries on here after sign-in
       return;
     }
     if (!plan?.pkg) return;
     setBusy(true);
     setMessage(null);
+    // Make sure RevenueCat knows the account before buying, so the purchase is tied to it (the server's
+    // premium check finds subscriptions by account). A no-op when it already does. Never buy anonymously.
+    const identified = await identifyUser(session.user.id);
+    if (!mounted.current) return;
+    if (!identified) {
+      setBusy(false);
+      setMessage(NOT_IDENTIFIED);
+      return;
+    }
     const result = await purchasePackage(plan.pkg);
+    if (!mounted.current) return; // closed during the App Store sheet; RevenueCat still records the purchase
     setBusy(false);
     if (result.status === 'success') {
       router.back();
@@ -182,17 +239,68 @@ export default function PaywallScreen() {
 
   const restore = async () => {
     // A restored subscription has to attach to an account too, or the server-side AI check can't see it.
-    if (!signedIn) {
-      router.push('/auth');
+    if (!session) {
+      goSignIn('restore');
       return;
     }
     setBusy(true);
     setMessage(null);
+    const identified = await identifyUser(session.user.id);
+    if (!mounted.current) return;
+    if (!identified) {
+      setBusy(false);
+      setMessage(NOT_IDENTIFIED);
+      return;
+    }
     const result = await restorePurchases();
+    if (!mounted.current) return;
     setBusy(false);
     if (result.premium) router.back();
     else setMessage(result.message ?? 'No previous purchases found.');
   };
+
+  // Back from sign-in: carry on with what they tapped. If the account already has Premium (signed in
+  // on a second device, or paid on the web), just close.
+  const subscribeRef = useRef(subscribe);
+  subscribeRef.current = subscribe;
+  const subscribeWebRef = useRef(subscribeWeb);
+  subscribeWebRef.current = subscribeWeb;
+  const restoreRef = useRef(restore);
+  restoreRef.current = restore;
+  const userId = session?.user.id;
+  const continueAfterSignIn = useCallback(
+    async (intent: 'subscribe' | 'restore', uid: string) => {
+      // Busy (buttons off) from here until subscribe/restore take over, so nothing can be tapped twice.
+      setBusy(true);
+      setMessage(null);
+      const [identified] = await Promise.all([
+        identifyUser(uid),
+        useSubscriptionStore.getState().refreshServerEntitlement(),
+      ]);
+      if (!mounted.current) return; // closed while signing in: don't open the App Store sheet
+      if (useSubscriptionStore.getState().isPremium) {
+        router.back();
+        return;
+      }
+      if (!isWeb && !identified) {
+        setBusy(false);
+        setMessage(NOT_IDENTIFIED);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, AFTER_SIGN_IN_DELAY_MS));
+      if (!mounted.current) return;
+      if (intent === 'restore') await restoreRef.current();
+      else if (isWeb) await subscribeWebRef.current();
+      else await subscribeRef.current();
+    },
+    [isWeb, router],
+  );
+  useEffect(() => {
+    const intent = afterSignIn.current;
+    if (!userId || !intent) return;
+    afterSignIn.current = null;
+    void continueAfterSignIn(intent, userId);
+  }, [userId, continueAfterSignIn]);
 
   // When not signed in, the button is still tappable — it routes to sign-in (no package needed yet).
   const canBuy = !busy && (isWeb || !signedIn || !!plan?.pkg);
@@ -225,9 +333,16 @@ export default function PaywallScreen() {
         ) : loading ? (
           <ActivityIndicator color={theme.text} style={{ paddingVertical: Spacing.three }} />
         ) : !plan ? (
-          <Text style={[styles.note, { color: theme.textSecondary }]}>
-            Subscriptions aren’t available just yet. Please check back soon.
-          </Text>
+          <>
+            <Text style={[styles.note, { color: theme.textSecondary }]}>
+              Couldn’t load the plans. Check your connection and try again.
+            </Text>
+            {!isWeb ? (
+              <Pressable onPress={() => setLoadAttempt((n) => n + 1)} style={styles.linkBtn}>
+                <Text style={[styles.link, { color: theme.text }]}>Try again</Text>
+              </Pressable>
+            ) : null}
+          </>
         ) : (
           <>
             <View style={styles.plans} accessibilityRole="radiogroup">
@@ -256,9 +371,11 @@ export default function PaywallScreen() {
 
             {message ? <Text style={[styles.note, { color: theme.textSecondary }]}>{message}</Text> : null}
 
-            {isWeb && !signedIn ? (
+            {!signedIn ? (
               <Text style={[styles.note, { color: theme.textSecondary }]}>
-                Sign in so your Premium works across iPhone, web, and desktop.
+                {isWeb
+                  ? 'Sign in so your Premium works across iPhone, web, and desktop.'
+                  : 'Premium belongs to your Easy Bible account and works on iPhone, web and desktop. Creating one is free and takes one tap with Apple.'}
               </Text>
             ) : null}
 
@@ -276,7 +393,7 @@ export default function PaywallScreen() {
 
         <LegalLinks theme={theme} />
 
-        <Pressable onPress={() => router.back()} style={styles.linkBtn}>
+        <Pressable onPress={() => router.back()} disabled={busy} style={styles.linkBtn}>
           <Text style={[styles.link, { color: theme.textSecondary }]}>Not now</Text>
         </Pressable>
       </View>

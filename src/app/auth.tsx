@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,19 +23,37 @@ import {
 } from '@/features/auth/sign-in-with-apple';
 import { signInWithGoogle } from '@/features/auth/sign-in-with-google';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { clearFunnelData } from '@/lib/funnel';
 import { useTheme } from '@/hooks/use-theme';
 import { supabase } from '@/lib/supabase';
 import { useSubscriptionStore } from '@/store/subscription-store';
 
+/**
+ * Why sign-in was opened, for the heading: 'premium' from the Premium screen (an account is needed to
+ * subscribe), 'save' from highlight / note. Anything else is the plain sign-in screen.
+ */
+type AuthReason = 'premium' | 'save' | undefined;
+
+const HEADINGS: Record<'premium' | 'save', { title: string; subtitle: string }> = {
+  premium: {
+    title: 'Create your account',
+    subtitle: 'Premium belongs to your Easy Bible account, so it unlocks the AI on iPhone, web and desktop.',
+  },
+  save: { title: 'Save highlights and notes', subtitle: 'Create a free account to keep them on all your devices.' },
+};
+
 export default function AuthScreen() {
   const theme = useTheme();
+  const params = useLocalSearchParams<{ reason?: string }>();
+  const reason: AuthReason = params.reason === 'premium' || params.reason === 'save' ? params.reason : undefined;
   const scheme = useColorScheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { session } = useAuth();
   const isPremium = useSubscriptionStore((s) => s.isPremium);
 
-  const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn');
+  // People sent here to subscribe or save are mostly new, so start them on "create account".
+  const [mode, setMode] = useState<'signIn' | 'signUp'>(reason ? 'signUp' : 'signIn');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,7 +83,7 @@ export default function AuthScreen() {
             <Text style={[styles.cardValue, { color: theme.text }]}>{isPremium ? 'Premium' : 'Free'}</Text>
           </View>
           {!isPremium && (
-            <Pressable onPress={() => router.push('/paywall')} style={styles.cardAction}>
+            <Pressable onPress={() => router.push({ pathname: '/paywall', params: { source: 'account' } })} style={styles.cardAction}>
               <Text style={[styles.cardActionText, { color: theme.text }]}>Upgrade to Premium →</Text>
             </Pressable>
           )}
@@ -97,6 +115,7 @@ export default function AuthScreen() {
               setDeleting(true);
               try {
                 await deleteAccount();
+                await clearFunnelData(); // usage milestones kept in RevenueCat for this account
                 await supabase.auth.signOut();
                 router.replace('/');
               } catch (e) {
@@ -198,11 +217,16 @@ export default function AuthScreen() {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
       <View style={[styles.container, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.five }]}>
+        {/* The reason's heading applies to "create account"; switching to sign-in shows the usual one. */}
         <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>
-          {mode === 'signUp' ? 'Create your account' : 'Welcome back'}
+          {mode === 'signUp' ? (reason ? HEADINGS[reason].title : 'Create your account') : 'Welcome back'}
         </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          {mode === 'signUp' ? 'Sign up to explore with Easy Bible.' : 'Sign in to continue.'}
+          {mode === 'signUp'
+            ? reason
+              ? HEADINGS[reason].subtitle
+              : 'Sign up to explore with Easy Bible.'
+            : 'Sign in to continue.'}
         </Text>
 
         {appleAvailable && (

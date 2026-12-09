@@ -81,19 +81,27 @@ export function configureRevenueCat(): void {
   }
 }
 
-/** Tie purchases to the signed-in user so they follow the account across devices/reinstalls. */
-export async function identifyUser(userId: string | null): Promise<void> {
+/**
+ * Tie purchases to the signed-in user so they follow the account across devices/reinstalls.
+ * Resolves true when RevenueCat is now on that user (or signed out, for null). Callers that are about to
+ * buy or restore must check it: a purchase made while RevenueCat is still anonymous can't be matched to
+ * the account by the server.
+ */
+export async function identifyUser(userId: string | null): Promise<boolean> {
   configureRevenueCat(); // defensive: ensure configured regardless of effect ordering
-  if (!nativeReady) return;
+  if (!nativeReady) return false;
   try {
     if (userId) {
       syncStore((await Purchases.logIn(userId)).customerInfo);
-    } else if (!(await Purchases.isAnonymous())) {
+      return (await Purchases.getAppUserID()) === userId;
+    }
+    if (!(await Purchases.isAnonymous())) {
       // Only log out a previously-identified user — logging out an already-anonymous user logs a noisy error.
       syncStore(await Purchases.logOut());
     }
+    return true;
   } catch {
-    // non-fatal
+    return false; // non-fatal for the app; the caller decides whether to go on
   }
 }
 

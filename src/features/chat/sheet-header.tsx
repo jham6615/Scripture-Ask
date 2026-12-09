@@ -6,7 +6,10 @@ import { useTheme } from '@/hooks/use-theme';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSuggestionsStore } from '@/store/suggestions-store';
 
-/** Sheet handle header: the selected reference (if any) on the left, refresh on the right. */
+/**
+ * Sheet handle header: the selected reference on the left (or, with nothing selected, a title that says
+ * what the sheet is for), refresh on the right.
+ */
 export function SheetHeader() {
   const theme = useTheme();
   const selection = useSelectionStore((s) => s.selection);
@@ -20,7 +23,9 @@ export function SheetHeader() {
           {formatReference(selection)}
         </Text>
       ) : (
-        <View style={styles.spacer} />
+        <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+          ✦ Ask Easy Bible
+        </Text>
       )}
       <Pressable onPress={refresh} hitSlop={8} disabled={loading}>
         <Text style={[styles.new, { color: theme.textSecondary, opacity: loading ? 0.4 : 1 }]}>↻ New</Text>
@@ -37,7 +42,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     gap: Spacing.three,
   },
-  spacer: { flex: 1 },
+  title: { fontSize: 15, fontWeight: '700', flex: 1 },
   ref: { fontSize: 15, fontWeight: '700', flexShrink: 1 },
   new: { fontSize: 13, fontWeight: '600' },
 });

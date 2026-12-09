@@ -28,7 +28,7 @@ export function ChatColumnHeader() {
       <View style={styles.row}>
         <IconButton label="Chat history" onPress={() => openHistory(true)} icon="☰" color={theme.text} />
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
-          Chat
+          Ask Easy Bible
         </Text>
         <View style={styles.actions}>
           <IconButton

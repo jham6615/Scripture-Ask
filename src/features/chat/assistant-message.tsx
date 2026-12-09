@@ -11,9 +11,11 @@ type Props = {
   message: ChatMessage;
   /** Fires when the user taps a suggested follow-up question chip. */
   onAskQuestion?: (text: string) => void;
+  /** When set, an upgrade card is shown under this answer (the free answer, once it's used). */
+  onUpgrade?: () => void;
 };
 
-export function AssistantMessage({ message, onAskQuestion }: Props) {
+export function AssistantMessage({ message, onAskQuestion, onUpgrade }: Props) {
   const theme = useTheme();
 
   if (message.pending || !message.response) {
@@ -54,6 +56,22 @@ export function AssistantMessage({ message, onAskQuestion }: Props) {
                 <Text style={[styles.chipText, { color: theme.text }]}>{q}</Text>
               </Pressable>
             ))}
+          </View>
+        )}
+
+        {onUpgrade && (
+          <View style={[styles.upgrade, { backgroundColor: theme.background, borderColor: theme.backgroundSelected }]}>
+            <Text style={[styles.upgradeTitle, { color: theme.text }]}>Want to keep going?</Text>
+            <Text style={[styles.upgradeBody, { color: theme.textSecondary }]}>
+              That was your free answer. Premium lets you ask about any passage as often as you like.
+            </Text>
+            <Pressable
+              onPress={onUpgrade}
+              accessibilityRole="button"
+              style={[styles.upgradeButton, { backgroundColor: theme.text }]}
+            >
+              <Text style={[styles.upgradeButtonText, { color: theme.background }]}>See Premium</Text>
+            </Pressable>
           </View>
         )}
       </View>
@@ -149,6 +167,17 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginTop: Spacing.three },
   chip: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
   chipText: { fontSize: 14, lineHeight: 18 },
+  upgrade: {
+    marginTop: Spacing.three,
+    padding: Spacing.three,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: Spacing.two,
+  },
+  upgradeTitle: { fontSize: 16, fontWeight: '700' },
+  upgradeBody: { fontSize: 14, lineHeight: 20 },
+  upgradeButton: { alignSelf: 'flex-start', borderRadius: 18, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
+  upgradeButtonText: { fontSize: 15, fontWeight: '700' },
 
   // Section labels
   sectionTitle: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },

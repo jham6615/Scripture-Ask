@@ -4,13 +4,27 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWi
 import { Spacing } from '@/constants/theme';
 import { buildQuestionPrompt, formatReference, selectedText } from '@/features/selection/actions';
 import { useTheme } from '@/hooks/use-theme';
+import { getDeviceLanguageName } from '@/lib/locale';
 import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSuggestionsStore } from '@/store/suggestions-store';
 
 type Props = {
-  onSelect: (text: string, prompt: string) => void;
+  onSelect: (text: string, prompt: string) => boolean | void;
 };
+
+/**
+ * Hand-picked starter questions shown at once, before the AI-made cards arrive (and instead of them if
+ * that call fails), so a new reader always has something to tap. English only: other languages keep the
+ * spinner until their localized AI cards load.
+ */
+function starterQuestions(isVerse: boolean, reference: string): string[] {
+  return isVerse
+    ? ['What does this mean?', 'Explain it in simple words', 'How can I apply this today?', `What’s the context of ${reference}?`]
+    : [`What is ${reference} about?`, 'Explain this chapter in simple words', 'How can I apply this today?', 'What was happening when this was written?'];
+}
+
+const STARTERS_ENABLED = getDeviceLanguageName() === 'English';
 
 export function SuggestionCards({ onSelect }: Props) {
   const theme = useTheme();
@@ -39,11 +53,13 @@ export function SuggestionCards({ onSelect }: Props) {
     selection ? buildQuestionPrompt(selection, q) : `${q}\n\nRegarding ${reference}.`;
 
   const handlePress = (q: string) => {
-    onSelect(q, makePrompt(q));
-    useSuggestionsStore.getState().refresh(); // consume + refresh
+    // Refresh (consume) only when the question actually went out, not when a gate held it.
+    if (onSelect(q, makePrompt(q)) !== false && items.includes(q)) useSuggestionsStore.getState().refresh();
   };
 
-  if (loading) {
+  const shown = items.length > 0 ? items : STARTERS_ENABLED ? starterQuestions(!!selection, reference) : [];
+
+  if (shown.length === 0 && loading) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator color={theme.textSecondary} />
@@ -59,7 +75,7 @@ export function SuggestionCards({ onSelect }: Props) {
       style={styles.carousel}
       contentContainerStyle={styles.carouselContent}
     >
-      {items.map((q, i) => (
+      {shown.map((q, i) => (
         <Pressable
           key={`${i}-${q}`}
           onPress={() => handlePress(q)}

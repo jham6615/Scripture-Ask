@@ -9,7 +9,9 @@ import { AuthProvider } from '@/features/auth/auth-context';
 import { useOAuthCallback } from '@/features/auth/use-oauth-callback';
 import { useCheckoutReturn } from '@/features/billing/use-checkout-return';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { trackLaunch } from '@/lib/funnel';
 import { configureRevenueCat } from '@/lib/revenuecat';
+import { useAskStore } from '@/store/ask-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
 
@@ -27,6 +29,12 @@ export default function RootLayout() {
   // Initialize in-app purchases once at startup (no-op on web / unsupported platforms).
   useEffect(() => {
     configureRevenueCat();
+    trackLaunch();
+  }, []);
+
+  // Whether the reader already gave permission to send questions to the AI provider.
+  useEffect(() => {
+    useAskStore.getState().hydrateConsent();
   }, []);
 
   // Restore premium status + today's usage on launch (used by both layouts).
@@ -50,6 +58,10 @@ export default function RootLayout() {
             <Stack.Screen name="auth" options={{ presentation: 'modal' }} />
             <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
             <Stack.Screen name="search" options={{ presentation: 'modal' }} />
+            <Stack.Screen
+              name="ai-consent"
+              options={{ presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true }}
+            />
           </Stack>
         </AuthProvider>
       </SafeAreaProvider>

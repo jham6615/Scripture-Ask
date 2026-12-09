@@ -7,6 +7,7 @@ import { Spacing } from '@/constants/theme';
 import { ChatColumnHeader } from '@/features/chat/chat-column-header';
 import { ChatHistoryPanel } from '@/features/chat/chat-history-panel';
 import { ChatPanel } from '@/features/chat/chat-panel';
+import { useAskFlow } from '@/features/chat/use-ask-flow';
 import { useSendQuestion } from '@/features/chat/use-send-question';
 import { ReaderScreen } from '@/features/reader/reader-screen';
 import { useReaderKeyboard } from '@/features/reader/use-reader-keyboard';
@@ -36,6 +37,14 @@ export function WideLayout() {
   const hydrate = useLayoutStore((s) => s.hydrate);
 
   const historyOpen = useChatStore((s) => s.historyOpen);
+
+  // Verse-toolbar asks, and questions held for the permission sheet or the Premium screen. A send from
+  // outside the column also reopens it if it was collapsed.
+  useAskFlow((text, prompt) => {
+    const sent = sendQuestion(text, prompt);
+    if (sent && useLayoutStore.getState().chatCollapsed) setCollapsed(false);
+    return sent;
+  });
 
   // Restore persisted chat width + collapsed state on first mount of the wide layout.
   useEffect(() => {

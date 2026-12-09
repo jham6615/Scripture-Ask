@@ -5,6 +5,7 @@ import { BottomSheet, SHEET_COLLAPSED_RATIO, type SheetSnap } from '@/components
 import { ChatHistory } from '@/features/chat/chat-history';
 import { ChatPanel } from '@/features/chat/chat-panel';
 import { SheetHeader } from '@/features/chat/sheet-header';
+import { useAskFlow } from '@/features/chat/use-ask-flow';
 import { useSendQuestion } from '@/features/chat/use-send-question';
 import { ReaderScreen } from '@/features/reader/reader-screen';
 import { useReaderKeyboard } from '@/features/reader/use-reader-keyboard';
@@ -40,8 +41,13 @@ export function NarrowLayout() {
   }, [hasSelection, hasMessages]);
 
   const handleSend = (text: string, prompt?: string) => {
-    if (sendQuestion(text, prompt)) setSnap('expanded');
+    const sent = sendQuestion(text, prompt);
+    if (sent) setSnap('expanded');
+    return sent;
   };
+
+  // Verse-toolbar asks, and questions held for the permission sheet or the Premium screen.
+  useAskFlow(handleSend);
 
   const contextLabel = selection ? formatReference(selection) : undefined;
 
