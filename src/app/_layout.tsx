@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -60,7 +61,13 @@ export default function RootLayout() {
             <Stack.Screen name="search" options={{ presentation: 'modal' }} />
             <Stack.Screen
               name="ai-consent"
-              options={{ presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true }}
+              // Not a fit-to-contents form sheet on iOS: react-native-screens 4.16 doesn't draw a ScrollView's
+              // contents inside one, so the explanation came out blank (1.2.1). A page sheet scrolls normally.
+              options={
+                Platform.OS === 'web'
+                  ? { presentation: 'formSheet', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true }
+                  : { presentation: 'modal' }
+              }
             />
           </Stack>
         </AuthProvider>

@@ -51,8 +51,10 @@ export default function AiConsentScreen() {
     close();
   };
 
-  // Large text sizes: the explanation scrolls and the buttons stay on screen.
+  // Large text sizes: the explanation scrolls and the buttons stay on screen. On iOS this is a page
+  // sheet, so the scroll area takes the free height; on web it is a fit-to-contents sheet, so it is capped.
   const { height } = useWindowDimensions();
+  const scrollStyle = Platform.OS === 'web' ? { maxHeight: height * 0.55, flexGrow: 0 } : { flex: 1 };
 
   const openPrivacy = () =>
     void openBrowserAsync(PRIVACY_POLICY_URL, { presentationStyle: WebBrowserPresentationStyle.AUTOMATIC });
@@ -61,22 +63,25 @@ export default function AiConsentScreen() {
     <View
       style={[
         styles.container,
+        Platform.OS !== 'web' && styles.fill,
         {
           backgroundColor: theme.background,
           paddingBottom: insets.bottom + Spacing.three,
-          paddingTop: Platform.OS === 'web' ? insets.top + Spacing.five : Spacing.five,
+          // iOS page sheets start below the status bar; web and Android are full-height, so add the inset.
+          paddingTop: Platform.OS === 'ios' ? Spacing.five : insets.top + Spacing.five,
         },
       ]}
     >
-      <ScrollView style={{ maxHeight: height * 0.55, flexGrow: 0 }} contentContainerStyle={styles.scrollBody}>
-        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Before your first question</Text>
+      <ScrollView style={scrollStyle} contentContainerStyle={styles.scrollBody}>
+        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Before you ask</Text>
         <Text style={[styles.body, { color: theme.text }]}>
           Easy Bible’s answers are written by OpenAI. When you ask, your question, the earlier messages in that
           chat, the passage you’re reading and your device’s language are sent to OpenAI to write the answer.
         </Text>
         <Text style={[styles.body, { color: theme.textSecondary }]}>
           To suggest questions, the app also sends OpenAI the chapter or verses you’re reading and your device’s
-          language. Your name and email are never sent, and OpenAI doesn’t use this to train its models.
+          language. Your name and email are never sent, and OpenAI doesn’t use this to train its models. You can
+          turn this off anytime with “Turn off AI answers” in the More options (⋯) menu.
         </Text>
         <Pressable onPress={openPrivacy} hitSlop={8} accessibilityRole="link">
           <Text style={[styles.link, { color: theme.textSecondary }]}>Privacy policy</Text>
@@ -106,6 +111,7 @@ const BUTTON_MAX_SCALE = 1.4;
 
 const styles = StyleSheet.create({
   container: { paddingHorizontal: Spacing.four, gap: Spacing.three },
+  fill: { flex: 1 },
   scrollBody: { gap: Spacing.three },
   title: { fontSize: 24, fontWeight: '700' },
   body: { fontSize: 16, lineHeight: 23 },

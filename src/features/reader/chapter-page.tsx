@@ -180,7 +180,8 @@ export function ChapterPage({ chapter, width, pageHeight, bottomInset, bookId, b
                       isSelected ? styles.selectedVerse : null,
                     ]}
                   >
-                    <Text style={[styles.verseNumber, { color: theme.textSecondary, fontSize: verseNumSize }]}>{`${v.verse} `}</Text>
+                    {/* No-break space: keeps the number on the same line as its verse's first word. */}
+                    <Text style={[styles.verseNumber, { color: theme.textSecondary, fontSize: verseNumSize }]}>{`${v.verse} `}</Text>
                     {v.text}
                     {note ? (
                       <Text

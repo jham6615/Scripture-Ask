@@ -5,6 +5,7 @@ import { Spacing } from '@/constants/theme';
 import { buildQuestionPrompt, formatReference, questionReference, selectedText } from '@/features/selection/actions';
 import { useTheme } from '@/hooks/use-theme';
 import { getDeviceLanguageName } from '@/lib/locale';
+import { useAskStore } from '@/store/ask-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSuggestionsStore } from '@/store/suggestions-store';
@@ -15,13 +16,16 @@ type Props = {
 
 /**
  * Hand-picked starter questions shown at once, before the AI-made cards arrive (and instead of them if
- * that call fails), so a new reader always has something to tap. English only: other languages keep the
- * spinner until their localized AI cards load.
+ * that call fails), so a new reader always has something to tap. English only once AI cards are allowed:
+ * other languages keep the spinner until their localized AI cards load. Before AI consent there are no AI
+ * cards, so every language gets the starters.
  */
 function starterQuestions(isVerse: boolean, reference: string): string[] {
+  // In a sentence one psalm is "Psalm 23", though the book (and the reader's label) is "Psalms".
+  const spoken = reference.replace(/^Psalms (?=\d)/, 'Psalm ');
   return isVerse
-    ? ['What does this mean?', 'Explain it in simple words', 'How can I apply this today?', `What’s the context of ${reference}?`]
-    : [`What is ${reference} about?`, 'Explain this chapter in simple words', 'How can I apply this today?', 'What was happening when this was written?'];
+    ? ['What does this mean?', 'Explain it in simple words', 'How can I apply this today?', `What’s the context of ${spoken}?`]
+    : [`What is ${spoken} about?`, 'Explain this chapter in simple words', 'How can I apply this today?', 'What was happening when this was written?'];
 }
 
 const STARTERS_ENABLED = getDeviceLanguageName() === 'English';
@@ -44,22 +48,33 @@ export function SuggestionCards({ onSelect }: Props) {
   const items = useSuggestionsStore((s) => s.items);
   const loading = useSuggestionsStore((s) => s.loading);
   const load = useSuggestionsStore((s) => s.load);
+  const aiConsent = useAskStore((s) => s.aiConsent);
+  const consentLoaded = useAskStore((s) => s.consentLoaded);
+  // Not-yet-read counts as unknown, so a returning non-English reader doesn't see English starters flash by.
+  const noConsent = consentLoaded && !aiConsent;
 
+  // aiConsent is a dependency so AI cards load as soon as the reader agrees (or the stored answer is read).
   useEffect(() => {
     load(reference, passageText);
-  }, [reference, passageText, load]);
+  }, [reference, passageText, load, aiConsent]);
 
-  const makePrompt = (q: string) =>
-    selection ? buildQuestionPrompt(selection, q) : `${q}\n\nRegarding ${reference}.`;
+  const makePrompt = (q: string) => {
+    const prompt = selection ? buildQuestionPrompt(selection, q) : `${q}\n\nRegarding ${reference}.`;
+    // The starters are English. A non-English reader who taps one (before AI consent, when they are the only
+    // cards) should still get the answer in their own language, since the reply follows the question's language.
+    const isStarter = !items.includes(q);
+    return isStarter && !STARTERS_ENABLED ? `${prompt}\n\nPlease answer in ${getDeviceLanguageName()}.` : prompt;
+  };
 
   const handlePress = (q: string) => {
     // Refresh (consume) only when the question actually went out, not when a gate held it.
     if (onSelect(q, makePrompt(q)) !== false && items.includes(q)) useSuggestionsStore.getState().refresh();
   };
 
-  const shown = items.length > 0 ? items : STARTERS_ENABLED ? starterQuestions(!!selection, selection ? questionReference(selection) : reference) : [];
+  const shown = items.length > 0 ? items : STARTERS_ENABLED || noConsent ? starterQuestions(!!selection, selection ? questionReference(selection) : reference) : [];
 
-  if (shown.length === 0 && loading) {
+  // Until the saved AI answer is read we don't know which cards to show, so keep the spinner up meanwhile.
+  if (shown.length === 0 && (loading || !consentLoaded)) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator color={theme.textSecondary} />

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Spacing } from '@/constants/theme';
 import { formatReference } from '@/features/selection/actions';
 import { useTheme } from '@/hooks/use-theme';
+import { useAskStore } from '@/store/ask-store';
 import { useChatStore } from '@/store/chat-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSuggestionsStore } from '@/store/suggestions-store';
@@ -20,6 +21,8 @@ export function ChatColumnHeader() {
   const hasMessages = useChatStore((s) => s.messages.length > 0);
   const refresh = useSuggestionsStore((s) => s.refresh);
   const refreshing = useSuggestionsStore((s) => s.loading);
+  // Refreshing asks OpenAI for new cards, which waits for AI consent.
+  const aiConsent = useAskStore((s) => s.aiConsent);
 
   const referenceLabel = selection ? formatReference(selection) : null;
 
@@ -31,13 +34,15 @@ export function ChatColumnHeader() {
           Ask Easy Bible
         </Text>
         <View style={styles.actions}>
-          <IconButton
-            label="Refresh suggestions"
-            onPress={refresh}
-            disabled={refreshing}
-            icon="↻"
-            color={theme.textSecondary}
-          />
+          {aiConsent && (
+            <IconButton
+              label="Refresh suggestions"
+              onPress={refresh}
+              disabled={refreshing}
+              icon="↻"
+              color={theme.textSecondary}
+            />
+          )}
           {/* Labeled so its purpose is obvious — starts a fresh conversation. */}
           <Pressable
             onPress={newChat}

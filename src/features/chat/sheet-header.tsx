@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Spacing } from '@/constants/theme';
 import { formatReference } from '@/features/selection/actions';
 import { useTheme } from '@/hooks/use-theme';
+import { useAskStore } from '@/store/ask-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSuggestionsStore } from '@/store/suggestions-store';
 
@@ -15,6 +16,8 @@ export function SheetHeader() {
   const selection = useSelectionStore((s) => s.selection);
   const refresh = useSuggestionsStore((s) => s.refresh);
   const loading = useSuggestionsStore((s) => s.loading);
+  // Refreshing asks OpenAI for new cards, which waits for AI consent.
+  const aiConsent = useAskStore((s) => s.aiConsent);
 
   return (
     <View style={styles.row}>
@@ -27,9 +30,11 @@ export function SheetHeader() {
           ✦ Ask Easy Bible
         </Text>
       )}
-      <Pressable onPress={refresh} hitSlop={8} disabled={loading}>
-        <Text style={[styles.new, { color: theme.textSecondary, opacity: loading ? 0.4 : 1 }]}>↻ New</Text>
-      </Pressable>
+      {aiConsent && (
+        <Pressable onPress={refresh} hitSlop={8} disabled={loading}>
+          <Text style={[styles.new, { color: theme.textSecondary, opacity: loading ? 0.4 : 1 }]}>↻ New</Text>
+        </Pressable>
+      )}
     </View>
   );
 }

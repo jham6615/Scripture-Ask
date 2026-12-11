@@ -20,7 +20,13 @@ export type PendingQuestion = AskQuestion & {
   awaitingLoad?: boolean;
 };
 
-const CONSENT_KEY = 'bf:aiConsent';
+/**
+ * v2: in 1.2.0 (after its OTA) and 1.2.1 the permission sheet's explanation drew blank on iPhone, so an
+ * "Agree & ask" saved under the old key was given without seeing what is shared. Everyone is asked once
+ * more with the readable sheet; the old key is ignored and cleared.
+ */
+const CONSENT_KEY = 'bf:aiConsent:v2';
+const LEGACY_CONSENT_KEY = 'bf:aiConsent';
 
 type AskState = {
   draft: string;
@@ -66,6 +72,7 @@ export const useAskStore = create<AskState>((set, get) => ({
   aiConsent: false,
   consentLoaded: false,
   hydrateConsent: () => {
+    AsyncStorage.removeItem(LEGACY_CONSENT_KEY).catch(() => {});
     AsyncStorage.getItem(CONSENT_KEY)
       // An answer given before the read finished wins over the stored one.
       .then((raw) => set((s) => (s.consentLoaded ? s : { aiConsent: raw === 'agreed', consentLoaded: true })))

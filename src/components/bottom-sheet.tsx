@@ -181,9 +181,16 @@ export function BottomSheet({
       bottom: kb,
     };
   });
+  // The sheet floats above the keyboard; this strip fills the space behind the keyboard with the sheet's
+  // color, so the reader page doesn't show through the keyboard's rounded top corners and translucent glass.
+  const skirtStyle = useAnimatedStyle(() => ({ height: kbOffset.value }));
 
   return (
     <Animated.View style={[styles.sheet, { backgroundColor: theme.backgroundElement }, animatedStyle]}>
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.skirt, { backgroundColor: theme.backgroundElement }, skirtStyle]}
+      />
       <View style={styles.clip}>
         <GestureDetector gesture={gesture}>
           <View style={styles.handleArea} onLayout={onHandleLayout}>
@@ -217,6 +224,7 @@ const styles = StyleSheet.create({
     elevation: 16,
   },
   clip: { flex: 1, borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden' },
+  skirt: { position: 'absolute', left: 0, right: 0, top: '100%' },
   handleArea: { paddingTop: Spacing.two, paddingBottom: Spacing.one, gap: Spacing.two },
   grabber: { width: 40, height: 5, borderRadius: 3, opacity: 0.4, alignSelf: 'center' },
 });

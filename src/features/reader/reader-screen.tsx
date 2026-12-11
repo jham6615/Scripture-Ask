@@ -15,10 +15,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
+import { confirmWithdrawAiConsent } from '@/features/chat/withdraw-consent';
 import { NoteEditorModal } from '@/features/selection/note-editor-modal';
 import { SelectionActionBar } from '@/features/selection/selection-action-bar';
 import { useTheme } from '@/hooks/use-theme';
 import { DEFAULT_BOOK_ID, type ReadingPage, getBooks, getReadingPages } from '@/lib/bible';
+import { useAskStore } from '@/store/ask-store';
 import { useChatStore } from '@/store/chat-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
@@ -80,6 +82,7 @@ export function ReaderScreen(props: Props) {
   });
   const [picker, setPicker] = useState<'none' | 'book' | 'version' | 'display'>('none');
   const [menuOpen, setMenuOpen] = useState(false);
+  const aiConsent = useAskStore((s) => s.aiConsent);
   const [headerH, setHeaderH] = useState(56);
   const listRef = useRef<FlatList<ReadingPage>>(null);
   const clearSelection = useSelectionStore((s) => s.clear);
@@ -288,7 +291,7 @@ export function ReaderScreen(props: Props) {
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Previous chapter"
-          style={[styles.floatBtn, { backgroundColor: theme.backgroundElement, opacity: pageIndex === 0 ? 0.35 : 0.95 }]}
+          style={[styles.floatBtn, { backgroundColor: theme.backgroundElement, opacity: pageIndex === 0 ? 0.35 : 1 }]}
         >
           <Text style={[styles.floatIcon, { color: theme.text }]}>‹</Text>
         </Pressable>
@@ -298,7 +301,7 @@ export function ReaderScreen(props: Props) {
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Next chapter"
-          style={[styles.floatBtn, { backgroundColor: theme.backgroundElement, opacity: pageIndex === lastIndex ? 0.35 : 0.95 }]}
+          style={[styles.floatBtn, { backgroundColor: theme.backgroundElement, opacity: pageIndex === lastIndex ? 0.35 : 1 }]}
         >
           <Text style={[styles.floatIcon, { color: theme.text }]}>›</Text>
         </Pressable>
@@ -330,6 +333,15 @@ export function ReaderScreen(props: Props) {
               </View>
               <Text style={[styles.menuLabel, { color: theme.text }]}>Account</Text>
             </Pressable>
+            {/* Only once AI is on: there is nothing to withdraw before the reader agrees. */}
+            {aiConsent && (
+              <Pressable style={styles.menuRow} onPress={menuAction(confirmWithdrawAiConsent)}>
+                <View style={styles.menuGlyphSlot}>
+                  <Ionicons name="sparkles-outline" size={18} color={theme.text} />
+                </View>
+                <Text style={[styles.menuLabel, { color: theme.text }]}>Turn off AI answers</Text>
+              </Pressable>
+            )}
           </View>
         </>
       )}

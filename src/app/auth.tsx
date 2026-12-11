@@ -110,7 +110,7 @@ export default function AuthScreen() {
         <Pressable
           onPress={() => {
             const message =
-              'This permanently deletes your account, saved conversations, and subscription record. This cannot be undone.';
+              'This permanently deletes your account, saved conversations, highlights, notes, and subscription record. This cannot be undone.';
             const runDelete = async () => {
               setDeleting(true);
               try {
