@@ -8,6 +8,10 @@ project_id = "gkwcekrthkkumwfztlln"
 [functions.ai]
 verify_jwt = false
 
+# Licensed Bible versions. Verifies the user's JWT itself, like ai (and lists versions without one).
+[functions.bible]
+verify_jwt = false
+
 # Stripe calls this webhook directly (no Supabase JWT); we verify the Stripe signature inside instead.
 [functions.stripe-webhook]
 verify_jwt = false
