@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HighlightPalette, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
@@ -10,6 +10,8 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { HIGHLIGHT_COLORS } from '@/lib/annotations';
 import { getDeviceLanguageName } from '@/lib/locale';
+import type { Verse } from '@/lib/bible';
+import { licensedInfo } from '@/lib/bible/licensed';
 import { loadChapterVerses } from '@/lib/bible/versions';
 import { chapterKey, useAnnotationsStore } from '@/store/annotations-store';
 import { useAskStore } from '@/store/ask-store';
@@ -81,9 +83,10 @@ export function SelectionActionBar({ top }: { top: number }) {
 
   const onCopy = async () => {
     const sorted = [...selection.verses].sort((a, b) => a - b);
-    const pick = (verses: { verse: number; text: string }[]) =>
+    const pick = (verses: Verse[]) =>
       verses
-        .filter((v) => sorted.includes(v.verse))
+        // A merged block (Numbers 1:20–21 in the NLT) is copied when any of its verses is selected.
+        .filter((v) => sorted.some((n) => n >= v.verse && n <= (v.verseEnd ?? v.verse)))
         .map((v) => v.text)
         .join(' ');
 
@@ -94,6 +97,15 @@ export function SelectionActionBar({ top }: { top: number }) {
       text = pick(await loadChapterVerses(version, selection.bookId, selection.chapter));
     } catch {
       text = '';
+    }
+    // The publisher's terms don't let the app hand out long stretches of a licensed version.
+    const licensed = licensedInfo(version);
+    if (text && licensed && sorted.length > licensed.maxCopyVerses) {
+      Alert.alert(
+        'Too many verses to copy',
+        `The ${licensed.name} is copyrighted, so you can copy up to ${licensed.maxCopyVerses} verses at a time.`,
+      );
+      return;
     }
     if (!text) {
       text = pick(await loadChapterVerses('web', selection.bookId, selection.chapter).catch(() => []));

@@ -63,7 +63,7 @@ export function AssistantMessage({ message, onAskQuestion, onUpgrade }: Props) {
           <View style={[styles.upgrade, { backgroundColor: theme.background, borderColor: theme.backgroundSelected }]}>
             <Text style={[styles.upgradeTitle, { color: theme.text }]}>Want to keep going?</Text>
             <Text style={[styles.upgradeBody, { color: theme.textSecondary }]}>
-              That was your free answer. Premium lets you ask about any passage as often as you like.
+              That was your free answer. With Premium you can keep asking, about any passage.
             </Text>
             <Pressable
               onPress={onUpgrade}

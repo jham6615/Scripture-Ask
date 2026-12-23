@@ -1,6 +1,8 @@
 import { useLayoutMode } from '@/hooks/use-layout-mode';
+import { useAiIntro } from '@/features/chat/use-ai-intro';
 import { NarrowLayout } from '@/features/layout/narrow-layout';
 import { WideLayout } from '@/features/layout/wide-layout';
+import { useReaderStore } from '@/store/reader-store';
 
 /**
  * Picks the layout based on viewport width: wide (≥768) gets the desktop split-pane (reader + chat
@@ -8,5 +10,9 @@ import { WideLayout } from '@/features/layout/wide-layout';
  */
 export default function ReaderRoute() {
   const mode = useLayoutMode();
+  useAiIntro();
+  // The splash is still up while the saved place is read (a few milliseconds).
+  const placeLoaded = useReaderStore((s) => s.loaded);
+  if (!placeLoaded) return null;
   return mode === 'wide' ? <WideLayout /> : <NarrowLayout />;
 }

@@ -1,7 +1,17 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import type { PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,9 +19,19 @@ import { EULA_URL, PRIVACY_POLICY_URL, SUBSCRIPTION_LENGTHS, SUBSCRIPTION_TITLE 
 import { Fonts, Spacing } from '@/constants/theme';
 import { useAuth } from '@/features/auth/auth-context';
 import { useTheme } from '@/hooks/use-theme';
+import { fetchLicensedVersions } from '@/lib/bible/licensed';
 import { startWebCheckout } from '@/lib/billing';
-import { type PaywallSource, trackPaywallView, trackSignInFromPaywall } from '@/lib/funnel';
-import { getCurrentOffering, identifyUser, purchasePackage, purchasesReady, restorePurchases } from '@/lib/revenuecat';
+import { type PaywallSource, trackPaywallOffer, trackPaywallView, trackSignInFromPaywall } from '@/lib/funnel';
+import {
+  getCurrentOffering,
+  getOfferEligibility,
+  identifyUser,
+  type OfferEligibility,
+  purchasePackage,
+  purchasesReady,
+  restorePurchases,
+} from '@/lib/revenuecat';
+import { cancelBy, type FreeTrial, freeTrialFrom, longDate, trialEnd } from '@/lib/trial';
 import { useAskStore } from '@/store/ask-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
 
@@ -27,30 +47,41 @@ type PlanView = {
   /** Monthly equivalent of the annual price, shown as secondary text. */
   perMonth?: string;
   savePercent?: number;
+  /** Set only when Apple says this buyer gets the free trial. */
+  trial?: FreeTrial;
+  /**
+   * True when Apple says this buyer gets no introductory offer, so payment is taken at purchase. False
+   * when that isn't known; the text then points to Apple's own sheet instead of promising either way.
+   */
+  paysNow: boolean;
   /** Native only: the RevenueCat package to buy. */
   pkg?: PurchasesPackage;
 };
 
 /**
  * Web (Stripe) prices shown on the paywall. Keep in sync with the Stripe Prices behind
- * STRIPE_PRICE_ID_ANNUAL / STRIPE_PRICE_ID in create-checkout. There is no free trial: the first
- * payment is taken at checkout, on web and in the App Store alike.
+ * STRIPE_PRICE_ID_ANNUAL / STRIPE_PRICE_ID in create-checkout. There is no free trial on the web: the
+ * first payment is taken at checkout. (In the App Store, new subscribers may get one; see nativePlans.)
  * Native prices are never hard-coded: they come from the App Store through RevenueCat.
  */
 const WEB_PLANS: PlanView[] = [
-  { id: 'annual', label: 'Yearly', price: '$39.99', period: 'year', perMonth: '$3.33', savePercent: 67 },
-  { id: 'monthly', label: 'Monthly', price: '$9.99', period: 'month' },
+  { id: 'annual', label: 'Yearly', price: '$39.99', period: 'year', perMonth: '$3.33', savePercent: 67, paysNow: true },
+  { id: 'monthly', label: 'Monthly', price: '$9.99', period: 'month', paysNow: true },
 ];
 
-// Reading and every translation are free for everyone, so the benefits are only about the AI.
+// Never promise "unlimited" or "no limits": the server has a fair-use limit (functions/ai), which FAIR_USE states.
+// Reading is free for everyone, so the benefits are about the AI, plus the copyrighted versions when the
+// server offers any (see lib/bible/licensed.ts).
 const BENEFITS = [
-  'Unlimited questions about any passage',
+  'Keep asking, about any passage',
   'Answers with sources and follow-up questions',
   'Ask in your own language',
   'Support the mission',
 ];
 
-const PAYWALL_SOURCES: PaywallSource[] = ['ask', 'hint', 'upgrade_card', 'account', 'server'];
+const FAIR_USE = 'For personal study. A fair-use limit applies.';
+
+const PAYWALL_SOURCES: PaywallSource[] = ['ask', 'hint', 'upgrade_card', 'account', 'server', 'version'];
 
 /** How long to let the sign-in sheet close before opening the App Store sheet. */
 const AFTER_SIGN_IN_DELAY_MS = 400;
@@ -60,13 +91,26 @@ const openLegal = (href: string) =>
 
 /**
  * Build the plan list from the current RevenueCat offering: annual first, then monthly.
- * The App Store products must have no introductory offer: the disclosure below says payment is taken at
- * purchase confirmation.
+ *
+ * A free trial is an introductory offer set up in App Store Connect. Apple gives it to every eligible
+ * buyer by itself, so this screen only has to describe it truthfully: the trial is mentioned only when the
+ * product has a free offer AND Apple says this buyer can have it.
+ *
+ * Off switch: `hide_trial: true` in the offering's metadata (RevenueCat dashboard) drops all trial wording.
+ * Set it, give phones a day to pick it up, then delete the offer in App Store Connect.
  */
-function nativePlans(offering: PurchasesOffering | null): PlanView[] {
+async function nativePlans(offering: PurchasesOffering | null): Promise<PlanView[]> {
   if (!offering) return [];
   const annual = offering.annual;
   const monthly = offering.monthly ?? (annual ? null : (offering.availablePackages[0] ?? null));
+  const hidden = offering.metadata?.hide_trial === true;
+  const packages = [annual, monthly].filter((p): p is PurchasesPackage => !!p);
+  const eligibility = await getOfferEligibility(packages.map((p) => p.product.identifier));
+  const terms = (p: PurchasesPackage): Pick<PlanView, 'trial' | 'paysNow'> => {
+    const status: OfferEligibility = eligibility[p.product.identifier] ?? 'unknown';
+    const trial = status === 'eligible' && !hidden ? freeTrialFrom(p.product.introPrice) : null;
+    return { trial: trial ?? undefined, paysNow: status === 'ineligible' };
+  };
 
   const plans: PlanView[] = [];
   if (annual) {
@@ -81,6 +125,7 @@ function nativePlans(offering: PurchasesOffering | null): PlanView[] {
       period: 'year',
       perMonth: annual.product.pricePerMonthString ?? undefined,
       savePercent: save > 0 ? save : undefined,
+      ...terms(annual),
       pkg: annual,
     });
   }
@@ -90,6 +135,7 @@ function nativePlans(offering: PurchasesOffering | null): PlanView[] {
       label: 'Monthly',
       price: monthly.product.priceString,
       period: 'month',
+      ...terms(monthly),
       pkg: monthly,
     });
   }
@@ -100,12 +146,29 @@ const RENEWAL_TERMS =
   'The subscription renews automatically unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in your App Store account settings.';
 
 /**
+ * The terms that matter most, right above the button: what is charged, when, and the last day to cancel.
+ * The billed price comes first (Apple 3.1.2: never less prominent than the free period). "About", because
+ * Apple may charge up to 24 hours before the trial ends.
+ */
+function trialTerms(plan: PlanView, trial: FreeTrial): string {
+  const end = trialEnd(trial, new Date());
+  return `${plan.price}/${plan.period} starting about ${longDate(end)}. Free until then: cancel by ${longDate(cancelBy(end))} and you pay nothing.`;
+}
+
+/**
  * Required by App Store Review Guideline 3.1.2(c) for auto-renewable subscriptions: the paywall
- * must state the subscription's title, length, price, auto-renewal terms, and cancel path. Wording
+ * must state the subscription's title, length, price, trial, auto-renewal terms, and cancel path. Wording
  * follows Apple's recommended template — do not soften without revisiting that guideline.
  */
 function appleDisclosure(plan: PlanView): string {
-  return `${SUBSCRIPTION_TITLE} is a ${SUBSCRIPTION_LENGTHS[plan.id]} auto-renewing subscription at ${plan.price}/${plan.period}. Payment is charged to your Apple ID at purchase confirmation. ${RENEWAL_TERMS}`;
+  const length = SUBSCRIPTION_LENGTHS[plan.id];
+  if (plan.trial) {
+    return `${SUBSCRIPTION_TITLE} is a ${length} auto-renewing subscription. It is free for ${plan.trial.label}, then ${plan.price}/${plan.period} is charged to your Apple ID. It renews automatically unless canceled at least 24 hours before the free period or the current period ends. Manage or cancel anytime in your App Store account settings. One free trial per Apple ID.`;
+  }
+  const payment = plan.paysNow
+    ? 'Payment is charged to your Apple ID at purchase confirmation.'
+    : 'Apple’s next screen shows what you pay today and when you will be charged. Nothing is charged until you confirm.';
+  return `${SUBSCRIPTION_TITLE} is a ${length} auto-renewing subscription at ${plan.price}/${plan.period}. ${payment} ${RENEWAL_TERMS}`;
 }
 
 function webDisclosure(plan: PlanView): string {
@@ -122,6 +185,11 @@ export default function PaywallScreen() {
   // the moment of purchase — that account is the source of truth and unlocks premium on every platform
   // (including the server-side AI check).
   const signedIn = !!session;
+  const [licensedNames, setLicensedNames] = useState<string[]>([]);
+  useEffect(() => {
+    fetchLicensedVersions().then((list) => mounted.current && setLicensedNames(list.map((v) => v.name)));
+  }, []);
+  const benefits = [...BENEFITS.slice(0, -1), ...licensedNames.map((n) => `Read the ${n}`), ...BENEFITS.slice(-1)];
   const params = useLocalSearchParams<{ source?: string }>();
 
   // Funnel: count the view (once per open) with what opened it.
@@ -164,6 +232,9 @@ export default function PaywallScreen() {
       .then((list) => {
         if (!active) return;
         setNativeList(list);
+        if (list.length > 0) {
+          trackPaywallOffer(list.some((p) => p.trial) ? 'trial' : list.every((p) => p.paysNow) ? 'regular' : 'unclear');
+        }
         // Annual is the default; fall back to whatever the offering has if annual isn't set up yet.
         if (list.length > 0 && !list.some((p) => p.id === 'annual')) setSelected(list[0].id);
       })
@@ -176,7 +247,14 @@ export default function PaywallScreen() {
   const plans = isWeb ? WEB_PLANS : nativeList;
   const plan = plans.find((p) => p.id === selected) ?? plans[0];
 
-  const ctaLabel = signedIn ? 'Subscribe' : 'Create account to subscribe';
+  const trial = plan?.trial;
+  const ctaLabel = trial
+    ? signedIn
+      ? `Start ${trial.label} free`
+      : `Create account to start ${trial.label} free`
+    : signedIn
+      ? 'Subscribe'
+      : 'Create account to subscribe';
 
   // Signed-out taps on Subscribe / Restore open sign-in first. Remember what they were doing so it
   // carries on by itself once they're signed in (no second tap on this screen).
@@ -231,6 +309,13 @@ export default function PaywallScreen() {
     setBusy(false);
     if (result.status === 'success') {
       router.back();
+      const started = result.subscription;
+      if (started?.trial && started.endsAt) {
+        Alert.alert(
+          'Your free trial has started',
+          `You’ll be charged ${plan.price} about ${longDate(started.endsAt)} unless you cancel at least 24 hours before. You can cancel anytime from the ⋯ menu → Account → Manage subscription.`,
+        );
+      }
     } else if (result.status === 'error') {
       setMessage(result.message);
     }
@@ -307,23 +392,26 @@ export default function PaywallScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.five }]}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      {/* Everything scrolls together, so on a small phone or with large text nothing is cut off. */}
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <View style={styles.content}>
         <Text style={[styles.kicker, { color: theme.textSecondary }]}>EASY BIBLE PREMIUM</Text>
-        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Go deeper, with no limits.</Text>
+        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Go deeper into every passage.</Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Scripture is always free. Premium unlocks the AI study partner, so you can ask about any passage as
-          often as you like.
+          Scripture is always free. Premium unlocks the AI study partner, so you can keep going after your free
+          question.
         </Text>
 
         <View style={styles.benefits}>
-          {BENEFITS.map((b) => (
+          {benefits.map((b) => (
             <View key={b} style={styles.benefitRow}>
               <Text style={[styles.check, { color: theme.text }]}>✓</Text>
               <Text style={[styles.benefitText, { color: theme.text }]}>{b}</Text>
             </View>
           ))}
         </View>
-      </ScrollView>
+        <Text style={[styles.fairUse, { color: theme.textSecondary }]}>{FAIR_USE}</Text>
+        </View>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.three }]}>
         {!isWeb && !ready ? (
@@ -356,6 +444,8 @@ export default function PaywallScreen() {
                 />
               ))}
             </View>
+
+            {trial ? <Text style={[styles.terms, { color: theme.text }]}>{trialTerms(plan, trial)}</Text> : null}
 
             <Pressable
               onPress={isWeb ? subscribeWeb : subscribe}
@@ -397,6 +487,7 @@ export default function PaywallScreen() {
           <Text style={[styles.link, { color: theme.textSecondary }]}>Not now</Text>
         </Pressable>
       </View>
+      </ScrollView>
     </View>
   );
 }
@@ -415,9 +506,12 @@ function PlanOption({
   onPress: () => void;
   theme: ThemeShape;
 }) {
+  const billed = plan.period === 'year' ? 'billed yearly' : 'billed monthly';
+  // Large text leaves no room beside the price: put it underneath.
+  const stacked = useWindowDimensions().fontScale > 1.3;
   const detail = [
     plan.perMonth ? `${plan.perMonth}/mo` : null,
-    plan.period === 'year' ? 'billed yearly' : 'billed monthly',
+    plan.trial ? `${plan.trial.label} free, then ${billed}` : billed,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -427,16 +521,17 @@ function PlanOption({
       onPress={onPress}
       accessibilityRole="radio"
       accessibilityState={{ selected }}
-      accessibilityLabel={`${plan.label}, ${plan.price} per ${plan.period}`}
+      accessibilityLabel={`${plan.label}, ${plan.price} per ${plan.period}${plan.trial ? `, ${plan.trial.label} free first` : ''}`}
       style={[
         styles.plan,
+        stacked && styles.planStacked,
         {
           borderColor: selected ? theme.text : theme.backgroundSelected,
           backgroundColor: selected ? theme.backgroundElement : 'transparent',
         },
       ]}
     >
-      <View style={styles.planText}>
+      <View style={stacked ? styles.planTextStacked : styles.planText}>
         <View style={styles.planTitleRow}>
           <Text style={[styles.planLabel, { color: theme.text }]}>{plan.label}</Text>
           {plan.savePercent ? (
@@ -482,6 +577,7 @@ function LegalLinks({ theme }: { theme: ThemeShape }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: Spacing.four },
+  scroll: { flexGrow: 1, justifyContent: 'space-between' },
   content: { paddingBottom: Spacing.four, gap: Spacing.three },
   kicker: { fontSize: 12, fontWeight: '700', letterSpacing: 1 },
   title: { fontSize: 32, fontWeight: '700' },
@@ -489,7 +585,8 @@ const styles = StyleSheet.create({
   benefits: { gap: Spacing.three, marginTop: Spacing.two },
   benefitRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   check: { fontSize: 18, fontWeight: '800' },
-  benefitText: { fontSize: 17 },
+  fairUse: { fontSize: 13, lineHeight: 18 },
+  benefitText: { flex: 1, fontSize: 17 },
   footer: { gap: Spacing.two },
   plans: { gap: Spacing.two },
   plan: {
@@ -501,11 +598,14 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
   },
+  planStacked: { flexDirection: 'column', alignItems: 'flex-start' },
   planText: { flex: 1, gap: 2 },
-  planTitleRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  planTextStacked: { gap: 2 },
+  planTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
   planLabel: { fontSize: 16, fontWeight: '700' },
   planDetail: { fontSize: 13 },
-  planPrice: { fontSize: 17, fontWeight: '700' },
+  // Apple 3.1.2: the billed amount is the most prominent price, larger than any free-trial text.
+  planPrice: { fontSize: 22, fontWeight: '700' },
   badge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
   badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
   per: { fontSize: 13, fontWeight: '500' },
@@ -516,7 +616,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 52,
   },
-  primaryText: { fontSize: 17, fontWeight: '700' },
+  primaryText: { fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  terms: { fontSize: 14, lineHeight: 19, textAlign: 'center', paddingHorizontal: Spacing.two },
   note: { fontSize: 12, textAlign: 'center', lineHeight: 16 },
   // Apple 3.1.2(c) disclosure: smaller than body text but explicitly readable, multi-line.
   disclosure: { fontSize: 11, textAlign: 'center', lineHeight: 15, paddingHorizontal: Spacing.two },

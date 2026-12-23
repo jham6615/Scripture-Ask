@@ -1,10 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { type VersionMeta, fetchVersions } from '@/lib/bible/versions';
+import { licensedInfo, notOffered, useLicensedStore } from '@/lib/bible/licensed';
+import { BUNDLED_VERSIONS, type VersionMeta, fetchVersions } from '@/lib/bible/versions';
+import { useSubscriptionStore } from '@/store/subscription-store';
 import { useVersionStore } from '@/store/versions-store';
 import { BackRow, SearchInput } from './picker-chrome';
 
@@ -24,7 +27,18 @@ type PickerView = 'mine' | 'browse' | 'languages';
  */
 export function VersionPicker({ currentCode, onSelect }: Props) {
   const theme = useTheme();
-  const myVersions = useVersionStore((s) => s.myVersions);
+  const router = useRouter();
+  const isPremium = useSubscriptionStore((s) => s.isPremium);
+  /** Licensed versions are for Premium readers; everyone else sees what Premium is. */
+  const locked = (code: string) => !isPremium && licensedInfo(code) !== null;
+  const select = (code: string, name: string) => {
+    if (locked(code)) router.push({ pathname: '/paywall', params: { source: 'version' } });
+    else onSelect(code, name);
+  };
+  const offered = useLicensedStore((s) => s.offered);
+  const savedVersions = useVersionStore((s) => s.myVersions);
+  // A licensed version we no longer have can't be read or sold.
+  const myVersions = savedVersions.filter((v) => !notOffered(v.code, offered));
   const removeMyVersion = useVersionStore((s) => s.removeMyVersion);
 
   const [view, setView] = useState<PickerView>('mine');
@@ -93,12 +107,13 @@ export function VersionPicker({ currentCode, onSelect }: Props) {
     </View>
   );
 
-  const versionRow = (code: string, name: string, subtitle?: string) => {
+  const versionRow = (code: string, name: string, detail?: string) => {
     const active = code === currentCode;
+    const subtitle = locked(code) ? 'Premium' : detail;
     return (
       <Pressable
         key={code}
-        onPress={() => onSelect(code, name)}
+        onPress={() => select(code, name)}
         style={[styles.row, active && { backgroundColor: theme.backgroundElement }]}
       >
         {badge(code)}
@@ -183,11 +198,14 @@ export function VersionPicker({ currentCode, onSelect }: Props) {
                   </Pressable>
                 )}
                 <Pressable
-                  onPress={editing ? undefined : () => onSelect(v.code, v.name)}
+                  onPress={editing ? undefined : () => select(v.code, v.name)}
                   style={[styles.row, styles.rowGrow, active && !editing && { backgroundColor: theme.backgroundElement }]}
                 >
                   {badge(v.code)}
                   <View style={styles.rowBody}>
+                    {locked(v.code) ? (
+                      <Text style={[styles.rowSubtitle, { color: theme.textSecondary }]}>Premium</Text>
+                    ) : null}
                     <Text style={[styles.rowName, { color: theme.text }]} numberOfLines={2}>
                       {v.name}
                     </Text>
@@ -225,6 +243,10 @@ export function VersionPicker({ currentCode, onSelect }: Props) {
         <Pressable onPress={() => setReloadKey((k) => k + 1)} style={[styles.retry, { backgroundColor: theme.text }]}>
           <Text style={{ color: theme.background, fontWeight: '700' }}>Retry</Text>
         </Pressable>
+        <View style={styles.inner}>
+          <Text style={[styles.offline, { color: theme.textSecondary }]}>These work offline:</Text>
+          {BUNDLED_VERSIONS.map((v) => versionRow(v.code, v.name))}
+        </View>
       </View>
     );
   }
@@ -313,6 +335,7 @@ export function VersionPicker({ currentCode, onSelect }: Props) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center', gap: Spacing.three },
+  offline: { fontSize: 13, textAlign: 'center' },
   retry: { borderRadius: 12, paddingVertical: Spacing.two, paddingHorizontal: Spacing.four },
   inner: { width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center', paddingBottom: Spacing.three },
 

@@ -141,6 +141,6 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 
   refreshServerEntitlement: async () => {
     const premium = await fetchServerEntitlement();
-    get().setServerPremium(premium);
+    if (premium !== null) get().setServerPremium(premium);
   },
 }));

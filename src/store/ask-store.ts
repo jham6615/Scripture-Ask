@@ -9,7 +9,7 @@ import { create } from 'zustand';
  *   - request: a question asked from outside the chat panel (the verse toolbar's "Ask"). The layout
  *              that owns the chat picks it up and sends it, so the sheet opens the same way as a card tap.
  *   - pending: a question that was stopped by a gate (no free question left, or no AI permission yet).
- *              It is sent on its own once the gate clears: after a purchase, or after "Agree & ask".
+ *              It is sent on its own once the gate clears: after a purchase, or after "Agree & continue".
  *   - aiConsent: whether the reader agreed to send questions to the AI provider (App Review 5.1.2(i)).
  */
 
@@ -27,6 +27,8 @@ export type PendingQuestion = AskQuestion & {
  */
 const CONSENT_KEY = 'bf:aiConsent:v2';
 const LEGACY_CONSENT_KEY = 'bf:aiConsent';
+/** Set once the permission sheet has been shown, so it comes up by itself only on the first open. */
+const INTRO_KEY = 'bf:aiIntro';
 
 type AskState = {
   draft: string;
@@ -47,6 +49,9 @@ type AskState = {
   aiConsent: boolean;
   /** True once the saved answer has been read, so a send never shows the sheet to someone who agreed. */
   consentLoaded: boolean;
+  /** The permission sheet has been shown before (or that isn't known yet), so don't open it on launch. */
+  introSeen: boolean;
+  setIntroSeen: () => void;
   hydrateConsent: () => void;
   setAiConsent: (value: boolean) => void;
 };
@@ -71,11 +76,20 @@ export const useAskStore = create<AskState>((set, get) => ({
 
   aiConsent: false,
   consentLoaded: false,
+  introSeen: true,
+  setIntroSeen: () => {
+    set({ introSeen: true });
+    AsyncStorage.setItem(INTRO_KEY, 'seen').catch(() => {});
+  },
   hydrateConsent: () => {
     AsyncStorage.removeItem(LEGACY_CONSENT_KEY).catch(() => {});
-    AsyncStorage.getItem(CONSENT_KEY)
+    Promise.all([AsyncStorage.getItem(CONSENT_KEY), AsyncStorage.getItem(INTRO_KEY)])
       // An answer given before the read finished wins over the stored one.
-      .then((raw) => set((s) => (s.consentLoaded ? s : { aiConsent: raw === 'agreed', consentLoaded: true })))
+      .then(([consent, intro]) =>
+        set((s) =>
+          s.consentLoaded ? s : { aiConsent: consent === 'agreed', introSeen: intro !== null, consentLoaded: true },
+        ),
+      )
       .catch(() => set((s) => (s.consentLoaded ? s : { consentLoaded: true })));
   },
   setAiConsent: (value) => {

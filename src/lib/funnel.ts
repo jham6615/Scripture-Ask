@@ -11,7 +11,9 @@
 //   fn_q          answered questions from this install
 //   fn_pw_first   ISO time the Premium screen was first shown
 //   fn_pw         Premium screen views from this install
-//   fn_pw_src     what opened the Premium screen most recently (ask, hint, upgrade_card, account, server, other)
+//   fn_pw_src     what opened the Premium screen most recently (ask, hint, upgrade_card, account, server,
+//                 version, other)
+//   fn_pw_offer   what the Premium screen offered most recently: trial, regular or unclear (see paywall.tsx)
 //   fn_consent_shown  ISO time the AI-permission sheet was first shown
 //   fn_consent    "agreed", "declined" or "dismissed" (closed without answering), with fn_consent_at
 //   fn_signin_pw  ISO time sign-in was started from the Premium screen
@@ -26,7 +28,7 @@ import Purchases from 'react-native-purchases';
 import { purchasesReady } from '@/lib/revenuecat';
 
 /** Bump when the first-run flow changes so before/after cohorts can be told apart. */
-export const FUNNEL_VERSION = 'f1';
+export const FUNNEL_VERSION = 'f2';
 
 const STORAGE_KEY = 'bf:funnel';
 
@@ -35,6 +37,7 @@ type Counters = {
   pw: number;
   firstQ?: string;
   pwFirst?: string;
+  pwOffer?: string;
   since?: string;
   consentShown?: string;
   consent?: string;
@@ -55,6 +58,7 @@ function load(): Promise<void> {
           pw: typeof s.pw === 'number' ? s.pw : 0,
           firstQ: s.firstQ,
           pwFirst: s.pwFirst,
+          pwOffer: s.pwOffer,
           since: s.since,
           consentShown: s.consentShown,
           consent: s.consent,
@@ -79,7 +83,7 @@ function setAttributes(attrs: Record<string, string>): void {
 
 const now = () => new Date().toISOString();
 
-export type PaywallSource = 'ask' | 'hint' | 'upgrade_card' | 'account' | 'server' | 'other';
+export type PaywallSource = 'ask' | 'hint' | 'upgrade_card' | 'account' | 'server' | 'version' | 'other';
 
 /** Once per launch, after RevenueCat is configured: stamp the funnel build marker (and, once, fn_since). */
 export function trackLaunch(): void {
@@ -122,6 +126,15 @@ export function trackPaywallView(source: PaywallSource): void {
   });
 }
 
+/** Which offer the Premium screen showed, once its plans have loaded. */
+export function trackPaywallOffer(offer: 'trial' | 'regular' | 'unclear'): void {
+  void load().then(() => {
+    counters.pwOffer = offer;
+    save();
+    setAttributes({ fn_pw_offer: offer });
+  });
+}
+
 /** The AI-permission sheet was shown (first time is kept). */
 export function trackConsentShown(): void {
   void load().then(() => {
@@ -151,6 +164,7 @@ export function resyncFunnel(): void {
     if (c.since) attrs.fn_since = c.since;
     if (c.firstQ) attrs.fn_first_q = c.firstQ;
     if (c.pwFirst) attrs.fn_pw_first = c.pwFirst;
+    if (c.pwOffer) attrs.fn_pw_offer = c.pwOffer;
     if (c.consentShown) attrs.fn_consent_shown = c.consentShown;
     if (c.consent) attrs.fn_consent = c.consent;
     if (c.consentAt) attrs.fn_consent_at = c.consentAt;
@@ -171,6 +185,7 @@ const FUNNEL_KEYS = [
   'fn_pw_first',
   'fn_pw',
   'fn_pw_src',
+  'fn_pw_offer',
   'fn_consent_shown',
   'fn_consent',
   'fn_consent_at',

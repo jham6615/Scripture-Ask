@@ -1,10 +1,14 @@
-// Multi-version support. WEB is bundled (instant, offline); every other version is fetched on demand
-// from getbible.net (free, no key, ~117 public-domain translations across many languages) and cached
-// in memory. Navigation uses the bundled canonical structure (66 books); a version only swaps the text,
-// and any fetch failure falls back to the bundled WEB text so the reader never breaks.
+// Multi-version support. WEB is bundled (instant, offline), and so is the Berean Standard Bible (a book
+// is loaded when it's opened). Copyrighted versions (the NLT) come from our own server, for Premium readers
+// (licensed.ts). Every other version is fetched on demand from getbible.net (free, no key, ~117 public-domain
+// translations across many languages) and cached in memory. Navigation uses the bundled canonical structure
+// (66 books); a version only swaps the text, and any fetch failure falls back to the bundled WEB text so the
+// reader never breaks.
 
+import { BSB_BOOKS } from './data/bsb/_books';
 import { getBook, getBooks } from './index';
-import type { Verse } from './types';
+import { fetchLicensedVersions, licensedInfo, loadLicensedChapter } from './licensed';
+import type { Book, Verse } from './types';
 
 const GETBIBLE = 'https://api.getbible.net/v2';
 
@@ -14,6 +18,8 @@ export type VersionMeta = {
   language: string; // BCP-47-ish code, e.g. "en"
   languageName: string; // display, e.g. "English"
   direction: 'ltr' | 'rtl';
+  /** The publisher's notice. Licensed versions only. */
+  copyright?: string;
 };
 
 // bookId -> getbible book number (1..66), derived lazily from the canonical bundled order.
@@ -28,10 +34,25 @@ export function bookNumber(bookId: string): number | undefined {
   return bookNumbers[bookId];
 }
 
+/** Versions that ship with the app, so they work offline (WEB is also in getbible's catalog). */
+export const BUNDLED_VERSIONS: VersionMeta[] = [
+  { code: 'web', name: 'World English Bible', language: 'en', languageName: 'English', direction: 'ltr' },
+  { code: 'bsb', name: 'Berean Standard Bible', language: 'en', languageName: 'English', direction: 'ltr' },
+];
+
 let catalog: VersionMeta[] | null = null;
 
-/** The list of available versions (cached after first load), sorted by language then name. */
+const sortVersions = (list: VersionMeta[]) =>
+  list.sort((a, b) => a.languageName.localeCompare(b.languageName) || a.name.localeCompare(b.name));
+
+/** The list of available versions, sorted by language then name. */
 export async function fetchVersions(): Promise<VersionMeta[]> {
+  const [free, licensed] = await Promise.all([fetchFreeVersions(), fetchLicensedVersions()]);
+  return licensed.length ? sortVersions([...free.filter((v) => !licensedInfo(v.code)), ...licensed]) : free;
+}
+
+/** getbible's catalog plus the bundled versions (cached after first load). */
+async function fetchFreeVersions(): Promise<VersionMeta[]> {
   if (catalog) return catalog;
   const res = await fetch(`${GETBIBLE}/translations.json`);
   if (!res.ok) throw new Error(`Versions catalog ${res.status}`);
@@ -47,8 +68,8 @@ export async function fetchVersions(): Promise<VersionMeta[]> {
       languageName: t.language || 'Other',
       direction: String(t.direction).toUpperCase() === 'RTL' ? 'rtl' : 'ltr',
     }));
-  list.sort((a, b) => a.languageName.localeCompare(b.languageName) || a.name.localeCompare(b.name));
-  catalog = list;
+  list.push(...BUNDLED_VERSIONS.filter((v) => !list.some((t) => t.code === v.code)));
+  catalog = sortVersions(list);
   return list;
 }
 
@@ -105,7 +126,7 @@ export async function fetchLocalizedBookNames(code: string): Promise<Record<numb
  * Korean either way). Null means: stick with the bundled English names.
  */
 export async function resolveLocalizedBookNames(code: string): Promise<Record<number, string> | null> {
-  if (code === 'web') return null;
+  if (code === 'web' || licensedInfo(code) || BUNDLED_VERSIONS.some((v) => v.code === code)) return null;
   const own = await fetchLocalizedBookNames(code);
   if (own && looksLocalized(own)) return own;
 
@@ -133,19 +154,30 @@ export async function resolveLocalizedBookNames(code: string): Promise<Record<nu
 type CachedChapter = { chapter: number; verses: Verse[] };
 const bookCache = new Map<string, CachedChapter[]>(); // `${code}:${bookId}` -> chapters
 
-/** Verses for one chapter in the given version. WEB is read from the bundle; others are fetched + cached. */
+/**
+ * Verses for one chapter in the given version. WEB and BSB come from the app itself; others are
+ * fetched + cached.
+ */
 export async function loadChapterVerses(code: string, bookId: string, chapterNum: number): Promise<Verse[]> {
   if (code === 'web') {
     const ch = getBook('web', bookId)?.chapters.find((c) => c.chapter === chapterNum);
     return ch?.verses ?? [];
   }
+  if (licensedInfo(code)) return (await loadLicensedChapter(code, bookId, chapterNum)).verses;
 
   const key = `${code}:${bookId}`;
   let chapters = bookCache.get(key);
+  if (!chapters && code === 'bsb') {
+    const load = BSB_BOOKS[bookId];
+    if (!load) throw new Error(`Unknown book ${bookId}`);
+    chapters = ((await load()).default as Book).chapters;
+    bookCache.set(key, chapters);
+  }
   if (!chapters) {
     const nr = bookNumber(bookId);
     if (!nr) throw new Error(`Unknown book ${bookId}`);
     const res = await fetch(`${GETBIBLE}/${code}/${nr}.json`);
+    if (res.status === 404) return []; // this version doesn't have the book (some are New Testament only)
     if (!res.ok) throw new Error(`${code} ${bookId} ${res.status}`);
     const raw = await res.json();
     chapters = (raw.chapters ?? []).map((c: { chapter: number; verses?: { verse: number; text: string }[] }) => ({
@@ -155,4 +187,22 @@ export async function loadChapterVerses(code: string, bookId: string, chapterNum
     bookCache.set(key, chapters as CachedChapter[]);
   }
   return chapters!.find((c) => c.chapter === chapterNum)?.verses ?? [];
+}
+
+/**
+ * The version whose text may go to the AI while the reader has `code` open. Only text that ships with the
+ * app and is free to use this way (WEB, BSB) is ever sent; for any other version the AI gets the WEB text.
+ * Publishers such as Tyndale (NLT) don't allow their text in AI prompts.
+ */
+export function aiTextVersion(code: string): 'web' | 'bsb' {
+  return code === 'bsb' ? 'bsb' : 'web';
+}
+
+/**
+ * Verses already in memory for a chapter (WEB always is; another version once the reader has opened that
+ * book), or null. For callers that can't wait for a load.
+ */
+export function loadedChapterVerses(code: string, bookId: string, chapterNum: number): Verse[] | null {
+  const chapters = code === 'web' ? getBook('web', bookId)?.chapters : bookCache.get(`${code}:${bookId}`);
+  return chapters?.find((c) => c.chapter === chapterNum)?.verses ?? null;
 }

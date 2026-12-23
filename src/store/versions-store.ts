@@ -8,8 +8,11 @@ const MY_VERSIONS_KEY = 'bf:myVersions';
 
 export type SavedVersion = { code: string; name: string };
 
-/** Always available: the bundled offline version. */
-const DEFAULT_MY_VERSIONS: SavedVersion[] = [{ code: 'web', name: 'World English Bible' }];
+/** Always available: the versions that ship with the app. */
+const DEFAULT_MY_VERSIONS: SavedVersion[] = [
+  { code: 'web', name: 'World English Bible' },
+  { code: 'bsb', name: 'Berean Standard Bible' },
+];
 
 type VersionState = {
   code: string;

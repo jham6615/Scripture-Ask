@@ -13,7 +13,7 @@ const AFTER_PURCHASE_DELAY_MS = 600;
  * plus whatever the layout does on success, like opening the sheet). It:
  *   - sends questions asked from outside the chat panel (the verse toolbar's "Ask"); one asked while an
  *     answer is still coming is dropped, like a card tap would be;
- *   - resends a question a gate stopped, once that gate clears: "Agree & ask" on the permission sheet,
+ *   - resends a question a gate stopped, once that gate clears: "Agree & continue" on the permission sheet,
  *     or a purchase / restore on the Premium screen (only after that screen has closed). The resend goes
  *     through the gates again, so a new subscriber who hasn't given AI permission sees that sheet next.
  */

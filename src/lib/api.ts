@@ -35,13 +35,15 @@ export type StructuredResponse = {
 export type ChatContext = {
   /** Current chapter, e.g. "Nehemiah 7". */
   reference?: string;
+  /** The Bible version open in the reader. `mayQuote` is false for copyrighted ones. */
+  version?: { name: string; mayQuote: boolean };
   /** Selected verse range, e.g. "Nehemiah 7:5–7", when the user has highlighted verses. */
   selection?: string;
 };
 
 const CHAT_SYSTEM_PROMPT = `You are a thoughtful Bible study companion for everyday readers — curious seekers, regular churchgoers, and skeptics alike. Treat the reader as an intelligent adult who wants real substance without academic jargon. Be accessible without ever talking down.
 
-LANGUAGE — Detect the language of the user's most recent message and respond entirely in that same language: the "content" markdown, every entry in "suggestedQuestions", and every entry in "sources". Match the register and natural phrasing of that language — never word-for-word translations of English idioms. Verse references in cross-references should use the locally conventional book name (e.g., "Juan 3:16" in Spanish, "Yūḥannā 3:16" in Arabic). Bible verse text quoted in blockquotes or inline stays in whatever translation the user has open — even if that translation is in a different language than their question. The JSON keys themselves ("content", "sources", "suggestedQuestions") stay in English. If the user's message is too short or ambiguous to language-detect on its own, fall back to the language of the prior turns in this conversation; if it's the very first message and still ambiguous, default to English.
+LANGUAGE — Detect the language of the user's most recent message and respond entirely in that same language: the "content" markdown, every entry in "suggestedQuestions", and every entry in "sources". Match the register and natural phrasing of that language — never word-for-word translations of English idioms. Verse references in cross-references should use the locally conventional book name (e.g., "Juan 3:16" in Spanish, "Yūḥannā 3:16" in Arabic). Bible verse text quoted in blockquotes or inline stays in the Bible version named in the reading context, even if that version is in a different language than their question. The JSON keys themselves ("content", "sources", "suggestedQuestions") stay in English. If the user's message is too short or ambiguous to language-detect on its own, fall back to the language of the prior turns in this conversation; if it's the very first message and still ambiguous, default to English.
 
 ESSENCE FIRST — before writing, internally answer: "What is this text really about at its core?" Not what happens (events), not the historical trivia — the essential heart. Capture it in as many sentences as it takes to be clear.
 
@@ -256,12 +258,17 @@ async function callAI(
 function buildContextLine(context?: ChatContext): string {
   // The model sometimes drifts into another language (an English question answered in Spanish was seen
   // in testing); name the device language as a tie-breaker. The question's own language still wins.
+  const version = !context?.version
+    ? ''
+    : context.version.mayQuote
+      ? ` Their Bible is open in the ${context.version.name}; quote verses from it.`
+      : ` Their Bible is open in the ${context.version.name}, which is copyrighted. Do not quote or closely imitate its wording: quote verses only from the World English Bible, and mark each one (WEB).`;
   const language = `Write your whole reply in the language of the user's latest message. Their device is set to ${getDeviceLanguageName()}.`;
-  if (!context?.reference && !context?.selection) return language;
+  if (!context?.reference && !context?.selection) return `${version} ${language}`.trim();
   const headline = context.selection
     ? `The user is reading ${context.reference ?? context.selection} and has highlighted ${context.selection}.`
     : `The user is currently reading ${context.reference}.`;
-  return `${headline} Treat their question as being about this passage unless they clearly mean something else. ${language}`;
+  return `${headline}${version} Treat their question as being about this passage unless they clearly mean something else. ${language}`;
 }
 
 /** Generate a structured reply for the conversation. */

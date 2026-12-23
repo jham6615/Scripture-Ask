@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useCallback } from 'react';
 
-import { buildQuestionPrompt } from '@/features/selection/actions';
+import { buildChapterPrompt, buildQuestionPrompt } from '@/features/selection/actions';
 import { useAskStore } from '@/store/ask-store';
 import { useChatStore } from '@/store/chat-store';
+import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
 
@@ -26,9 +27,11 @@ export function useSendQuestion(): (text: string, prompt?: string) => boolean {
       const trimmed = text.trim();
       if (!trimmed || useChatStore.getState().isGenerating) return false;
 
-      // Tie the question to the selected verses now, so a later resend asks about the same passage.
+      // Tie the question to the selected verses, or the open chapter, now, so a later resend asks about the same passage.
       const sel = useSelectionStore.getState().selection;
-      const fullPrompt = prompt ?? (sel ? buildQuestionPrompt(sel, trimmed) : undefined);
+      const { bookName, chapter } = useReaderStore.getState();
+      const fullPrompt =
+        prompt ?? (sel ? buildQuestionPrompt(sel, trimmed) : buildChapterPrompt(bookName, chapter, trimmed));
 
       const sub = useSubscriptionStore.getState();
       const ask = useAskStore.getState();

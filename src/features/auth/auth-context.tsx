@@ -1,4 +1,4 @@
-import type { Session } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
@@ -35,7 +35,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    supabase.auth.getSession().then(({ data, error }) => {
+      // Offline with an expired token: the session is still stored and comes back with the connection
+      // (TOKEN_REFRESHED), so this isn't a sign-out and Premium stays as it was.
+      if (error && isAuthRetryableFetchError(error)) {
+        setLoading(false);
+        return;
+      }
       const account = realAccount(data.session);
       setSession(account);
       setLoading(false);
@@ -46,10 +52,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         useSubscriptionStore.getState().refreshServerEntitlement();
         // Any chapter that loaded (empty) before the session restored refetches its annotations.
         useAnnotationsStore.getState().reset();
+      } else {
+        useSubscriptionStore.getState().setServerPremium(false);
       }
     });
 
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      // No session at launch can also mean the token couldn't be refreshed; getSession above tells them apart.
+      if (_event === 'INITIAL_SESSION' && !nextSession) return;
       // An anonymous sign-in happens mid-send (a signed-out reader's first question). Keep the UI signed
       // out and leave the chat alone, since the question that triggered it is still in flight.
       if (nextSession?.user.is_anonymous) {

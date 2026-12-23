@@ -13,6 +13,7 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { trackLaunch } from '@/lib/funnel';
 import { configureRevenueCat } from '@/lib/revenuecat';
 import { useAskStore } from '@/store/ask-store';
+import { useReaderStore } from '@/store/reader-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
 
@@ -26,6 +27,11 @@ export default function RootLayout() {
   useEffect(() => {
     hydrateSettings();
   }, [hydrateSettings]);
+
+  // Reopen the chapter the reader was last on.
+  useEffect(() => {
+    useReaderStore.getState().hydrate();
+  }, []);
 
   // Initialize in-app purchases once at startup (no-op on web / unsupported platforms).
   useEffect(() => {
@@ -58,6 +64,7 @@ export default function RootLayout() {
             <Stack.Screen name="index" />
             <Stack.Screen name="auth" options={{ presentation: 'modal' }} />
             <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="bible-copyright" options={{ presentation: 'modal' }} />
             <Stack.Screen name="search" options={{ presentation: 'modal' }} />
             <Stack.Screen
               name="ai-consent"

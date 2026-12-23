@@ -1,14 +1,17 @@
 import { router } from 'expo-router';
 import { create } from 'zustand';
 
+import { licensedInfo } from '@/lib/bible/licensed';
 import { AiAccessError, generate, responseToText, type StructuredResponse } from '@/lib/api';
 import { trackQuestionAnswered } from '@/lib/funnel';
+import { refreshPremium } from '@/lib/revenuecat';
 import { createConversation, listConversations, loadConversation, updateConversation } from '@/lib/conversations';
 import { formatReference } from '@/features/selection/actions';
 import { useAskStore } from '@/store/ask-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSubscriptionStore } from '@/store/subscription-store';
+import { useVersionStore } from '@/store/versions-store';
 
 export type ChatRole = 'user' | 'assistant';
 
@@ -35,7 +38,8 @@ const currentContext = () => {
   const reference = currentReference() ?? undefined;
   const sel = useSelectionStore.getState().selection;
   const selection = sel ? formatReference(sel) : undefined;
-  return reference || selection ? { reference, selection } : undefined;
+  const { code, name } = useVersionStore.getState();
+  return { reference, selection, version: { name, mayQuote: !licensedInfo(code) } };
 };
 
 const deriveTitle = (messages: ChatMessage[]): string => {
@@ -75,8 +79,7 @@ function failureReply(err: unknown): StructuredResponse {
   if (err instanceof AiAccessError) {
     if (err.code === 'paywall') {
       if (sub.isPremium) {
-        // Paid, but the server hasn't recorded the purchase yet (store webhooks can lag a few seconds).
-        void sub.refreshServerEntitlement();
+        // Paid (the store was just asked again), but the server hasn't recorded the purchase yet.
         return { summary: 'Your Premium is still activating. Please try again in a moment.', insights: [] };
       }
       sub.markFreeUsedUp();
@@ -88,7 +91,12 @@ function failureReply(err: unknown): StructuredResponse {
       router.push('/auth');
       return { summary: 'Please sign in to ask your question.', insights: [] };
     }
-    return { summary: 'You’ve reached today’s limit. Please try again tomorrow.', insights: [] };
+    // The server's fair-use limit. Its day ends at midnight UTC, so not "tomorrow".
+    return {
+      summary:
+        'You’ve asked a lot today, and we’re glad you’re digging in. You’ve reached our fair-use limit for now. You can ask again within 24 hours, and keep reading in the meantime.',
+      insights: [],
+    };
   }
   // The server gives the question back when the model call fails, so do the same locally.
   sub.refundAsk();
@@ -149,7 +157,14 @@ export const useChatStore = create<ChatState>((set, get) => {
           }));
           void persist();
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
+          // The server says no Premium but the app thinks there is: a trial or subscription that just ended,
+          // or a purchase the server hasn't heard about. Ask both sources again before deciding which.
+          if (err instanceof AiAccessError && err.code === 'paywall' && useSubscriptionStore.getState().isPremium) {
+            await refreshPremium();
+            // The reader moved on to another chat while we checked: leave the new one alone.
+            if (!get().messages.some((m) => m.id === pendingId)) return;
+          }
           // The server says the free question is used (this device didn't know: a reinstall, or the account
           // used it elsewhere). Take the question back out of the chat, put it back in the box and hold it
           // for the Premium screen, so it's sent on its own after a purchase instead of being lost.
@@ -162,7 +177,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             const ask = useAskStore.getState();
             if (!ask.draft.trim()) ask.setDraft(text);
             ask.setPending({ text, prompt: userMessage.prompt, blocker: 'paywall' });
-            router.push({ pathname: '/paywall', params: { source: 'server' } });
+            if (!ask.paywallOpen) router.push({ pathname: '/paywall', params: { source: 'server' } });
             return;
           }
           const response = failureReply(err);

@@ -11,10 +11,11 @@ import { trackConsent, trackConsentShown } from '@/lib/funnel';
 import { useAskStore } from '@/store/ask-store';
 
 /**
- * One-time permission before the first question goes to the AI provider. App Review Guideline
- * 5.1.2(i) (Nov 2025) requires saying what is shared with a third-party AI, naming it, and getting
- * explicit permission first. Shown by useSendQuestion; on "Agree & ask" the held question is sent
- * (useAskFlow), on "Not now" it is dropped and nothing is sent.
+ * One-time permission before anything goes to the AI provider. App Review Guideline 5.1.2(i) (Nov 2025)
+ * requires disclosing that data is shared with a third-party AI and getting explicit permission first. The
+ * owner chose this short wording; privacy.html lists exactly what is shared, so keep that list complete.
+ * Opens by itself on the first launch (useAiIntro), and again from useSendQuestion for someone who hasn't
+ * agreed: "Agree & continue" then sends the held question (useAskFlow), "Not now" drops it.
  */
 export default function AiConsentScreen() {
   const theme = useTheme();
@@ -26,6 +27,7 @@ export default function AiConsentScreen() {
   // Closed without answering (swipe down): drop the held question, as with "Not now".
   useEffect(() => {
     trackConsentShown();
+    useAskStore.getState().setIntroSeen();
     return () => {
       if (answered.current) return;
       trackConsent('dismissed');
@@ -73,19 +75,18 @@ export default function AiConsentScreen() {
       ]}
     >
       <ScrollView style={scrollStyle} contentContainerStyle={styles.scrollBody}>
-        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Before you ask</Text>
+        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>AI in Easy Bible</Text>
         <Text style={[styles.body, { color: theme.text }]}>
-          Easy Bible’s answers are written by OpenAI. When you ask, your question, the earlier messages in that
-          chat, the passage you’re reading and your device’s language are sent to OpenAI to write the answer.
+          Easy Bible uses AI, provided by OpenAI, to power its functional operations. You can turn it off anytime
+          in the ⋯ menu.
         </Text>
         <Text style={[styles.body, { color: theme.textSecondary }]}>
-          To suggest questions, the app also sends OpenAI the chapter or verses you’re reading and your device’s
-          language. Your name and email are never sent, and OpenAI doesn’t use this to train its models. You can
-          turn this off anytime with “Turn off AI answers” in the More options (⋯) menu.
+          By continuing, you agree to share what’s needed for this with OpenAI. See our{' '}
+          <Text onPress={openPrivacy} accessibilityRole="link" style={styles.link}>
+            Privacy policy
+          </Text>{' '}
+          for details.
         </Text>
-        <Pressable onPress={openPrivacy} hitSlop={8} accessibilityRole="link">
-          <Text style={[styles.link, { color: theme.textSecondary }]}>Privacy policy</Text>
-        </Pressable>
       </ScrollView>
 
       <Pressable
@@ -94,7 +95,7 @@ export default function AiConsentScreen() {
         style={[styles.primary, { backgroundColor: theme.text }]}
       >
         <Text style={[styles.primaryText, { color: theme.background }]} maxFontSizeMultiplier={BUTTON_MAX_SCALE}>
-          Agree & ask
+          Agree & continue
         </Text>
       </Pressable>
       <Pressable onPress={decline} accessibilityRole="button" style={styles.secondary} hitSlop={8}>
@@ -115,7 +116,7 @@ const styles = StyleSheet.create({
   scrollBody: { gap: Spacing.three },
   title: { fontSize: 24, fontWeight: '700' },
   body: { fontSize: 16, lineHeight: 23 },
-  link: { fontSize: 14, textDecorationLine: 'underline' },
+  link: { textDecorationLine: 'underline' },
   primary: { minHeight: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', marginTop: Spacing.two },
   primaryText: { fontSize: 17, fontWeight: '700' },
   secondary: { alignItems: 'center', paddingVertical: Spacing.two },

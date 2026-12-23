@@ -9,6 +9,7 @@ import { useAskStore } from '@/store/ask-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSelectionStore } from '@/store/selection-store';
 import { useSuggestionsStore } from '@/store/suggestions-store';
+import { useVersionStore } from '@/store/versions-store';
 
 type Props = {
   onSelect: (text: string, prompt: string) => boolean | void;
@@ -38,6 +39,7 @@ export function SuggestionCards({ onSelect }: Props) {
   const bookName = useReaderStore((s) => s.bookName);
   const chapter = useReaderStore((s) => s.chapter);
   const selection = useSelectionStore((s) => s.selection);
+  useVersionStore((s) => s.code); // selectedText reads the open version: re-render when it changes
 
   // Follow the selection when there is one, else the current chapter.
   // When verses are selected, also pass the actual selected text so the suggestions tailor to

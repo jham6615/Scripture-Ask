@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { getBooks } from '@/lib/bible';
+import { DEFAULT_TRANSLATION, getBook, getBooks } from '@/lib/bible';
+import { parseReference } from '@/lib/bible/reference';
 import { useReaderStore } from '@/store/reader-store';
 import { useVersionStore } from '@/store/versions-store';
 
@@ -21,9 +22,22 @@ type BookResult = {
   chapters: number;
 };
 
+type Direct = { book: BookResult; chapter: number; verse: number | null };
+
+/** Where a typed reference leads, or null when the book doesn't have that chapter. A verse the chapter doesn't have is left out. */
+function directTarget(book: BookResult | undefined, chapter: number | null, verse: number | null): Direct | null {
+  if (!book || chapter === null) return null;
+  // Books with one chapter are usually cited by verse alone: "Jude 5".
+  if (book.chapters === 1 && chapter > 1 && verse === null) return directTarget(book, 1, chapter);
+  const verses = getBook(DEFAULT_TRANSLATION, book.id)?.chapters.find((c) => c.chapter === chapter)?.verses;
+  if (!verses) return null;
+  const hasVerse = verse !== null && verse >= 1 && verse <= verses[verses.length - 1].verse;
+  return { book, chapter, verse: hasVerse ? verse : null };
+}
+
 /**
  * Bible navigation search (YouVersion-style): type a book name — in English or the active
- * version's language — and tap a chapter chip to jump. "John 3"-style references get a direct
+ * version's language — and tap a chapter chip to jump. "John 3" and "John 3:16" get a direct
  * "Go to" row. This searches locations, not verse text.
  */
 export default function SearchScreen() {
@@ -31,6 +45,7 @@ export default function SearchScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const setPosition = useReaderStore((s) => s.setPosition);
+  const openVerse = useReaderStore((s) => s.openVerse);
   const localizedNames = useVersionStore((s) => s.bookNames);
 
   const [query, setQuery] = useState('');
@@ -48,11 +63,7 @@ export default function SearchScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const q = query.trim().toLowerCase();
-  // Trailing number = reference form ("john 3", "dan. 2"); the rest matches book names.
-  const refMatch = q.match(/^(.+?)[\s.]+(\d{1,3})$/);
-  const namePart = refMatch ? refMatch[1].trim() : q;
-  const chapterPart = refMatch ? parseInt(refMatch[2], 10) : null;
+  const { name: namePart, chapter: chapterPart, verse: versePart } = parseReference(query);
 
   const results = useMemo<BookResult[]>(() => {
     const all = BOOKS.map((b, i) => ({
@@ -73,14 +84,13 @@ export default function SearchScreen() {
     return [...matches].sort((a, b) => rank(a) - rank(b));
   }, [namePart, localizedNames]);
 
-  // "john 3" with a valid chapter for the top match → one-tap direct row.
-  const direct =
-    chapterPart !== null && results.length > 0 && chapterPart >= 1 && chapterPart <= results[0].chapters
-      ? { book: results[0], chapter: chapterPart }
-      : null;
+  // "john 3" or "john 3:16" with a valid chapter for the top match → one-tap direct row.
+  const direct = directTarget(results[0], chapterPart, versePart);
 
-  const jump = (book: BookResult, chapter: number) => {
-    setPosition({ bookId: book.id, bookName: book.name, chapter });
+  const jump = (book: BookResult, chapter: number, verse: number | null = null) => {
+    const position = { bookId: book.id, bookName: book.name, chapter };
+    if (verse === null) setPosition(position);
+    else openVerse(position, verse);
     close();
   };
 
@@ -114,11 +124,12 @@ export default function SearchScreen() {
 
         {direct && (
           <Pressable
-            onPress={() => jump(direct.book, direct.chapter)}
+            onPress={() => jump(direct.book, direct.chapter, direct.verse)}
             style={[styles.directRow, { backgroundColor: theme.backgroundElement }]}
           >
             <Text style={[styles.directText, { color: theme.text, fontFamily: Fonts.serif }]}>
               Go to {direct.book.displayName} {direct.chapter}
+              {direct.verse === null ? '' : `:${direct.verse}`}
             </Text>
             <Text style={[styles.directChevron, { color: theme.textSecondary }]}>›</Text>
           </Pressable>

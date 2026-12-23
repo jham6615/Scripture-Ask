@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -25,8 +26,24 @@ import { signInWithGoogle } from '@/features/auth/sign-in-with-google';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { clearFunnelData } from '@/lib/funnel';
 import { useTheme } from '@/hooks/use-theme';
+import {
+  getStoreSubscription,
+  manageSubscription,
+  onStoreSubscription,
+  type StoreSubscription,
+} from '@/lib/revenuecat';
 import { supabase } from '@/lib/supabase';
+import { longDate } from '@/lib/trial';
 import { useSubscriptionStore } from '@/store/subscription-store';
+
+/** "Free until January 29, 2027, then renews" — what the App Store subscription does next. */
+function subscriptionStatus(sub: StoreSubscription): string | null {
+  if (sub.paymentProblem && !sub.canceled) return 'Apple couldn’t take the payment and may try again';
+  if (!sub.endsAt) return null;
+  const date = longDate(sub.endsAt);
+  if (sub.trial) return sub.canceled ? `Free until ${date}. Won’t renew` : `Free until about ${date}, then paid`;
+  return sub.canceled ? `Ends ${date}` : `Renews about ${date}`;
+}
 
 /**
  * Why sign-in was opened, for the heading: 'premium' from the Premium screen (an account is needed to
@@ -60,6 +77,40 @@ export default function AuthScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [appleAvailable, setAppleAvailable] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [storeSub, setStoreSub] = useState<StoreSubscription | null>(null);
+  const [manageOpened, setManageOpened] = useState(0);
+
+  // App Store subscription details, for "Manage subscription". Kept current while this screen is open.
+  const signedInId = session?.user.id;
+  useEffect(() => {
+    if (!signedInId) return;
+    let cancelled = false;
+    const read = (fresh: boolean) =>
+      getStoreSubscription(fresh).then((sub) => {
+        if (!cancelled && sub !== undefined) setStoreSub(sub); // unreadable: keep what we know
+      });
+    void read(false);
+    const stopListening = onStoreSubscription((sub) => !cancelled && setStoreSub(sub));
+    // Back from the App Store's subscription page, where it may have been canceled.
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void read(true);
+    });
+    // Apple's sheet doesn't say when it closes, so look again for a minute after it was opened.
+    const timers = manageOpened ? [8, 20, 40, 60].map((s) => setTimeout(() => void read(true), s * 1000)) : [];
+    return () => {
+      cancelled = true;
+      stopListening();
+      appState.remove();
+      timers.forEach(clearTimeout);
+    };
+  }, [signedInId, isPremium, manageOpened]);
+
+  const openManage = async () => {
+    if (await manageSubscription()) setManageOpened((n) => n + 1);
+    else {
+      Alert.alert('Couldn’t open your subscriptions', 'On your iPhone, open Settings → your name → Subscriptions → Easy Bible.');
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -87,6 +138,16 @@ export default function AuthScreen() {
               <Text style={[styles.cardActionText, { color: theme.text }]}>Upgrade to Premium →</Text>
             </Pressable>
           )}
+          {storeSub && (
+            <>
+              {subscriptionStatus(storeSub) ? (
+                <Text style={[styles.cardLabel, { color: theme.textSecondary }]}>{subscriptionStatus(storeSub)}</Text>
+              ) : null}
+              <Pressable onPress={() => void openManage()} accessibilityRole="button" style={styles.cardAction}>
+                <Text style={[styles.cardActionText, { color: theme.text }]}>Manage subscription →</Text>
+              </Pressable>
+            </>
+          )}
         </View>
 
         <Pressable
@@ -108,9 +169,19 @@ export default function AuthScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => {
-            const message =
-              'This permanently deletes your account, saved conversations, highlights, notes, and subscription record. This cannot be undone.';
+          onPress={async () => {
+            // Apple bills the subscription, so only the reader can stop it.
+            setDeleting(true); // no second tap while this is read
+            const latest = await getStoreSubscription(true);
+            setDeleting(false);
+            const sub = latest === undefined ? storeSub : latest;
+            const billing = sub && !sub.canceled
+              ? `\n\nThis does NOT cancel your Easy Bible ${sub.trial ? 'free trial' : 'subscription'}. If you haven’t canceled it, Apple will ${sub.trial ? 'charge you when it ends' : 'keep charging you'}: tap Cancel, then Manage subscription.`
+              : sub?.canceled
+                ? ''
+                : // None found, or it couldn't be read (or Apple is retrying a failed payment): say it either way.
+                  '\n\nIf you have an App Store subscription to Easy Bible, this does not cancel it. To cancel, open Settings → your name → Subscriptions on your iPhone.';
+            const message = `This permanently deletes your account, saved conversations, highlights, notes, and subscription record. This cannot be undone.${billing}`;
             const runDelete = async () => {
               setDeleting(true);
               try {
