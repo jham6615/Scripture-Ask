@@ -3,7 +3,7 @@
 
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 
-import { type ChatMsg, modelMessages, parseMessages, squeeze, SUGGESTIONS_SYSTEM_PROMPT } from '../functions/ai/messages.ts';
+import { type ChatMsg, LANGUAGE_REMINDER, modelMessages, parseMessages, squeeze, SUGGESTIONS_SYSTEM_PROMPT } from '../functions/ai/messages.ts';
 
 const bytes = (t: string) => new TextEncoder().encode(t).length;
 const total = (ms: ChatMsg[]) => ms.reduce((n, m) => n + bytes(m.content), 0);
@@ -19,8 +19,12 @@ const chat = (questions: number, answer = 'An answer.') => [
   user(`Q${questions}`),
 ];
 
-Deno.test('a short chat goes through unchanged', () => {
-  assertEquals(modelMessages('chat', chat(5)), chat(5));
+/** A question with earlier turns, as the model gets it. */
+const reminded = (content: string) => user(content + LANGUAGE_REMINDER);
+
+Deno.test('a first question goes through unchanged; a later one gets only the language reminder', () => {
+  assertEquals(modelMessages('chat', chat(1)), chat(1));
+  assertEquals(modelMessages('chat', chat(5)), [...chat(5).slice(0, -1), reminded('Q5')]);
 });
 
 Deno.test('the 60th and the 500th question in one chat still work, with the latest ten turns', () => {
@@ -29,14 +33,14 @@ Deno.test('the 60th and the 500th question in one chat still work, with the late
     assertEquals(sent.slice(0, 2), chat(1).slice(0, 2));
     assertEquals(sent.length, 2 + 21);
     assertEquals(sent[2], user(`Q${n - 10}`));
-    assertEquals(sent.at(-1), user(`Q${n}`));
+    assertEquals(sent.at(-1), reminded(`Q${n}`));
   }
 });
 
 Deno.test('very long answers: fewer turns are kept, starting with a question', () => {
   const sent = modelMessages('chat', chat(30, '은혜'.repeat(2000)))!; // 12,000 bytes each
   assertEquals(sent[2].role, 'user');
-  assertEquals(sent.at(-1), user('Q30'));
+  assertEquals(sent.at(-1), reminded('Q30'));
   assert(sent.length > 6 && total(sent) <= 84_000);
 });
 
@@ -52,7 +56,7 @@ Deno.test('thousands of empty instruction messages are cut to a few', () => {
 });
 
 Deno.test('instructions slipped in after the start of a chat are dropped', () => {
-  assertEquals(modelMessages('chat', [sys('A'), user('Q1'), sys('B'), user('Q2')]), [sys('A'), user('Q1'), user('Q2')]);
+  assertEquals(modelMessages('chat', [sys('A'), user('Q1'), sys('B'), user('Q2')]), [sys('A'), user('Q1'), reminded('Q2')]);
 });
 
 Deno.test('suggestions: our instructions, one message, whatever the caller sent', () => {

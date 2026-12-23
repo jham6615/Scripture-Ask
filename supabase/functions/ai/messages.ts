@@ -26,6 +26,13 @@ const MAX_QUESTION_BYTES = 32_000;
 const MAX_HISTORY_BYTES = 64_000;
 /** The latest question plus ten earlier questions and their answers. */
 const MAX_HISTORY_MESSAGES = 21;
+/**
+ * Added to a question that has earlier turns. After a few turns in another language the model otherwise keeps
+ * to that language, even though the app's instructions say not to (seen in testing: English asked, Korean answered).
+ */
+export const LANGUAGE_REMINDER =
+  '\n\n(Reply in the language this question is written in, even if earlier messages, the passage or its reference ' +
+  'are in another language. If the question asks for a language, use that one.)';
 /** The passage a set of suggestion cards is about. */
 const MAX_SUGGESTION_BYTES = 24_000;
 
@@ -121,7 +128,7 @@ function chatMessages(messages: ChatMsg[]): ChatMsg[] | null {
   if (last.role !== 'user' || !last.content.trim()) return null;
   const question = { ...last, content: squeeze(last.content, MAX_QUESTION_BYTES) };
   const kept: ChatMsg[] = [question];
-  let room = MAX_HISTORY_BYTES - byteLength(question.content);
+  let room = MAX_HISTORY_BYTES - byteLength(question.content + LANGUAGE_REMINDER);
   for (let i = turns.length - 2; i >= 0 && kept.length < MAX_HISTORY_MESSAGES; i--) {
     room -= byteLength(turns[i].content);
     if (room < 0) break;
@@ -129,5 +136,6 @@ function chatMessages(messages: ChatMsg[]): ChatMsg[] | null {
   }
   // Don't open on an answer whose question was cut off.
   while (kept[0].role === 'assistant') kept.shift();
+  if (kept.length > 1) kept[kept.length - 1] = { ...question, content: question.content + LANGUAGE_REMINDER };
   return [...system, ...kept];
 }
