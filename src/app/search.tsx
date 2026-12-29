@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -35,6 +35,38 @@ function directTarget(book: BookResult | undefined, chapter: number | null, vers
   return { book, chapter, verse: hasVerse ? verse : null };
 }
 
+const CHIP = 56;
+const CHIP_STEP = CHIP + Spacing.two;
+
+/** One book with its chapter chips. Draws only the chips near the screen: there are 1,189 in all. */
+const BookRow = memo(function BookRow({ book, onPick }: { book: BookResult; onPick: (book: BookResult, chapter: number) => void }) {
+  const theme = useTheme();
+  const chapters = useMemo(() => Array.from({ length: book.chapters }, (_, i) => i + 1), [book.chapters]);
+  return (
+    <View style={styles.bookBlock}>
+      <Text style={[styles.bookName, { color: theme.text, fontFamily: Fonts.serif }]}>{book.displayName}</Text>
+      <FlatList
+        horizontal
+        data={chapters}
+        keyExtractor={String}
+        getItemLayout={(_, index) => ({ length: CHIP_STEP, offset: CHIP_STEP * index, index })}
+        initialNumToRender={8}
+        windowSize={5}
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item: chapter }) => (
+          <Pressable
+            onPress={() => onPick(book, chapter)}
+            style={[styles.chip, { backgroundColor: theme.backgroundElement }]}
+          >
+            <Text style={[styles.chipText, { color: theme.text }]}>{chapter}</Text>
+          </Pressable>
+        )}
+      />
+    </View>
+  );
+});
+
 /**
  * Bible navigation search (YouVersion-style): type a book name — in English or the active
  * version's language — and tap a chapter chip to jump. "John 3" and "John 3:16" get a direct
@@ -48,9 +80,15 @@ export default function SearchScreen() {
   const openVerse = useReaderStore((s) => s.openVerse);
   const localizedNames = useVersionStore((s) => s.bookNames);
 
+  // The box isn't given `value`: writing the text back while someone types fast lost letters on iPhone.
   const [query, setQuery] = useState('');
+  const inputRef = useRef<TextInput>(null);
+  const clear = () => {
+    inputRef.current?.clear();
+    setQuery('');
+  };
 
-  const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  const close = useCallback(() => (router.canGoBack() ? router.back() : router.replace('/')), [router]);
 
   // Web: Esc closes, matching the pickers.
   useEffect(() => {
@@ -60,18 +98,22 @@ export default function SearchScreen() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [close]);
 
   const { name: namePart, chapter: chapterPart, verse: versePart } = parseReference(query);
 
+  // Kept apart from the filtering, so a book that still matches is the same object and its row isn't redrawn.
+  const all = useMemo<BookResult[]>(
+    () =>
+      BOOKS.map((b, i) => ({
+        id: b.id,
+        name: b.name,
+        displayName: localizedNames?.[i + 1] ?? b.name,
+        chapters: b.chapters,
+      })),
+    [localizedNames],
+  );
   const results = useMemo<BookResult[]>(() => {
-    const all = BOOKS.map((b, i) => ({
-      id: b.id,
-      name: b.name,
-      displayName: localizedNames?.[i + 1] ?? b.name,
-      chapters: b.chapters,
-    }));
     if (!namePart) return all;
     const matches = all.filter((b) => {
       const en = b.name.toLowerCase();
@@ -82,17 +124,20 @@ export default function SearchScreen() {
     const rank = (b: BookResult) =>
       b.name.toLowerCase().startsWith(namePart) || b.displayName.toLowerCase().startsWith(namePart) ? 0 : 1;
     return [...matches].sort((a, b) => rank(a) - rank(b));
-  }, [namePart, localizedNames]);
+  }, [namePart, all]);
 
   // "john 3" or "john 3:16" with a valid chapter for the top match → one-tap direct row.
   const direct = directTarget(results[0], chapterPart, versePart);
 
-  const jump = (book: BookResult, chapter: number, verse: number | null = null) => {
-    const position = { bookId: book.id, bookName: book.name, chapter };
-    if (verse === null) setPosition(position);
-    else openVerse(position, verse);
-    close();
-  };
+  const jump = useCallback(
+    (book: BookResult, chapter: number, verse: number | null = null) => {
+      const position = { bookId: book.id, bookName: book.name, chapter };
+      if (verse === null) setPosition(position);
+      else openVerse(position, verse);
+      close();
+    },
+    [setPosition, openVerse, close],
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.three }]}>
@@ -101,10 +146,10 @@ export default function SearchScreen() {
           <View style={[styles.searchBox, { backgroundColor: theme.backgroundElement }]}>
             <Ionicons name="search" size={16} color={theme.textSecondary} />
             <TextInput
+              ref={inputRef}
               style={[styles.input, { color: theme.text }]}
               placeholder="Book or reference, e.g. John 3"
               placeholderTextColor={theme.textSecondary}
-              value={query}
               onChangeText={setQuery}
               autoFocus
               autoCorrect={false}
@@ -112,7 +157,7 @@ export default function SearchScreen() {
               returnKeyType="search"
             />
             {query.length > 0 && (
-              <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+              <Pressable onPress={clear} hitSlop={8} accessibilityLabel="Clear search">
                 <Ionicons name="close-circle" size={18} color={theme.textSecondary} />
               </Pressable>
             )}
@@ -144,26 +189,7 @@ export default function SearchScreen() {
           ListEmptyComponent={
             <Text style={[styles.empty, { color: theme.textSecondary }]}>No books match “{query}”.</Text>
           }
-          renderItem={({ item }) => (
-            <View style={styles.bookBlock}>
-              <Text style={[styles.bookName, { color: theme.text, fontFamily: Fonts.serif }]}>
-                {item.displayName}
-              </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                <View style={styles.chips}>
-                  {Array.from({ length: item.chapters }, (_, i) => (
-                    <Pressable
-                      key={i + 1}
-                      onPress={() => jump(item, i + 1)}
-                      style={[styles.chip, { backgroundColor: theme.backgroundElement }]}
-                    >
-                      <Text style={[styles.chipText, { color: theme.text }]}>{i + 1}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </ScrollView>
-            </View>
-          )}
+          renderItem={({ item }) => <BookRow book={item} onPick={jump} />}
         />
       </View>
     </View>
@@ -198,8 +224,7 @@ const styles = StyleSheet.create({
   directChevron: { fontSize: 20 },
   bookBlock: { marginBottom: Spacing.four },
   bookName: { fontSize: 22, fontWeight: '700', marginBottom: Spacing.two },
-  chips: { flexDirection: 'row', gap: Spacing.two },
-  chip: { width: 56, height: 56, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  chip: { width: CHIP, height: CHIP, marginRight: Spacing.two, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   chipText: { fontSize: 18, fontWeight: '600' },
   empty: { fontSize: 15, textAlign: 'center', paddingTop: Spacing.five },
 });

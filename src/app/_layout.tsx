@@ -9,6 +9,7 @@ import { Colors } from '@/constants/theme';
 import { AuthProvider } from '@/features/auth/auth-context';
 import { useOAuthCallback } from '@/features/auth/use-oauth-callback';
 import { useCheckoutReturn } from '@/features/billing/use-checkout-return';
+import { useNotifications } from '@/features/notifications/use-notifications';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { trackLaunch } from '@/lib/funnel';
 import { configureRevenueCat } from '@/lib/revenuecat';
@@ -55,6 +56,9 @@ export default function RootLayout() {
   // Web: handle the return from Stripe Checkout (refresh entitlement on ?checkout=success).
   useCheckoutReturn();
 
+  // iPhone: announcements the reader asked for, and what a tapped one opens.
+  useNotifications();
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -66,6 +70,7 @@ export default function RootLayout() {
             <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
             <Stack.Screen name="bible-copyright" options={{ presentation: 'modal' }} />
             <Stack.Screen name="search" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="whats-new" options={{ presentation: 'modal' }} />
             <Stack.Screen
               name="ai-consent"
               // Not a fit-to-contents form sheet on iOS: react-native-screens 4.16 doesn't draw a ScrollView's

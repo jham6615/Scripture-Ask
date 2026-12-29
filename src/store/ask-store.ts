@@ -51,6 +51,8 @@ type AskState = {
   consentLoaded: boolean;
   /** The permission sheet has been shown before (or that isn't known yet), so don't open it on launch. */
   introSeen: boolean;
+  /** The permission sheet came up in this launch, so nothing else should come up by itself. */
+  introThisLaunch: boolean;
   setIntroSeen: () => void;
   hydrateConsent: () => void;
   setAiConsent: (value: boolean) => void;
@@ -77,8 +79,9 @@ export const useAskStore = create<AskState>((set, get) => ({
   aiConsent: false,
   consentLoaded: false,
   introSeen: true,
+  introThisLaunch: false,
   setIntroSeen: () => {
-    set({ introSeen: true });
+    set({ introSeen: true, introThisLaunch: true });
     AsyncStorage.setItem(INTRO_KEY, 'seen').catch(() => {});
   },
   hydrateConsent: () => {
@@ -87,13 +90,23 @@ export const useAskStore = create<AskState>((set, get) => ({
       // An answer given before the read finished wins over the stored one.
       .then(([consent, intro]) =>
         set((s) =>
-          s.consentLoaded ? s : { aiConsent: consent === 'agreed', introSeen: intro !== null, consentLoaded: true },
+          s.consentLoaded
+            ? s
+            : {
+                aiConsent: consent === 'agreed',
+                // Someone who agreed before this key existed (1.2.2) has seen it too: turning AI off later
+                // must not bring the sheet up by itself.
+                introSeen: intro !== null || consent === 'agreed',
+                consentLoaded: true,
+              },
         ),
       )
       .catch(() => set((s) => (s.consentLoaded ? s : { consentLoaded: true })));
   },
   setAiConsent: (value) => {
-    set({ aiConsent: value, consentLoaded: true });
+    // Either answer means the sheet has done its job, so it won't come up by itself again.
+    set({ aiConsent: value, consentLoaded: true, introSeen: true });
+    AsyncStorage.setItem(INTRO_KEY, 'seen').catch(() => {});
     if (value) AsyncStorage.setItem(CONSENT_KEY, 'agreed').catch(() => {});
     else AsyncStorage.removeItem(CONSENT_KEY).catch(() => {});
   },

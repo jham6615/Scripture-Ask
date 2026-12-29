@@ -59,7 +59,11 @@ const FALLBACKS: Record<Fallback, { text: (version: string) => string; link?: st
 };
 
 const verseLabel = (v: Verse) => `${v.verseEnd ? `${v.verse}–${v.verseEnd}` : v.verse}\u00a0`;
-const headingText = (v: Verse, first: boolean) => (v.heading ? `${first ? '' : '\n\n'}${v.heading}\n` : '');
+/** What goes above a verse: its heading, or just a line break where the version starts a new line. */
+const leadText = (v: Verse, first: boolean) => {
+  if (v.heading) return `${first ? '' : '\n\n'}${v.heading}\n`;
+  return v.newLine && !first ? '\n' : '';
+};
 
 type TextLine = { text: string; y: number };
 
@@ -69,10 +73,10 @@ type TextLine = { text: string; y: number };
  * (✎) aren't counted, which can only be off by a line in a chapter with many notes.
  */
 function verseTop(verses: Verse[], index: number, lines: TextLine[]): number | null {
-  let start = headingText(verses[index], index === 0).length;
+  let start = leadText(verses[index], index === 0).length;
   for (let i = 0; i < index; i++) {
     const v = verses[i];
-    start += headingText(v, i === 0).length + verseLabel(v).length + v.text.length + 2;
+    start += leadText(v, i === 0).length + verseLabel(v).length + v.text.length + 2;
   }
   let end = 0;
   for (const line of lines) {
@@ -335,9 +339,7 @@ export function ChapterPage({ chapter, width, pageHeight, bottomInset, bookId, b
                 };
                 return (
                   <Fragment key={v.verse}>
-                  {v.heading ? (
-                    <Text style={styles.heading}>{headingText(v, i === 0)}</Text>
-                  ) : null}
+                  {v.heading ? <Text style={styles.heading}>{leadText(v, i === 0)}</Text> : leadText(v, i === 0)}
                   <Text
                     ref={i === targetIndex ? targetRef : undefined}
                     onPress={onToggle}

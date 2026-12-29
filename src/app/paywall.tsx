@@ -398,8 +398,9 @@ export default function PaywallScreen() {
         <Text style={[styles.kicker, { color: theme.textSecondary }]}>EASY BIBLE PREMIUM</Text>
         <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Go deeper into every passage.</Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Scripture is always free. Premium unlocks the AI study partner, so you can keep going after your free
-          question.
+          {licensedNames.length > 0
+            ? `Many Bible versions are always free. Premium adds the ${licensedNames.join(' and the ')} and the AI study partner, so you can keep going after your free question.`
+            : 'Scripture is always free. Premium unlocks the AI study partner, so you can keep going after your free question.'}
         </Text>
 
         <View style={styles.benefits}>

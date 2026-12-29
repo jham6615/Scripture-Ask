@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 
+import { useNoWindowOpen } from '@/hooks/use-no-window-open';
 import { useAskStore } from '@/store/ask-store';
 
 /** Lets the splash animation finish first (components/animated-icon.tsx). */
@@ -12,7 +13,8 @@ const AFTER_SPLASH_MS = 1000;
  */
 export function useAiIntro() {
   const router = useRouter();
-  const due = useAskStore((s) => s.consentLoaded && !s.aiConsent && !s.introSeen);
+  const noWindowOpen = useNoWindowOpen();
+  const due = useAskStore((s) => s.consentLoaded && !s.aiConsent && !s.introSeen) && noWindowOpen;
 
   // On focus, so it waits while another screen (search, sign-in) is open.
   useFocusEffect(

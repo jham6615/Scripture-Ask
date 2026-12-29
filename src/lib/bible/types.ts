@@ -22,6 +22,8 @@ export type Verse = {
   verse: number;
   /** Last verse of a merged range (the NLT prints Numbers 1:20–21 as one block). */
   verseEnd?: number;
+  /** The verse starts a new line of poetry or a new paragraph. Licensed versions only. */
+  newLine?: true;
   /** Section heading or psalm title printed above the verse. Licensed versions only. */
   heading?: string;
   text: string;
