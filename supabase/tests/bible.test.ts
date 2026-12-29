@@ -24,7 +24,24 @@ Deno.test('a psalm: title and section heading kept apart, poetry lines broken, s
     ]),
     [
       { verse: 1, text: 'LORD, first line\nsecond line;', heading: 'A heading\nA title by someone.' },
-      { verse: 2, text: 'Next verse.' },
+      { verse: 2, text: 'Next verse.', newLine: true },
+    ],
+  );
+});
+
+Deno.test('God’s name is written in capitals in verses and titles; an ordinary Lord is left alone', () => {
+  const nd = (t: string) => tag('char', { style: 'nd' }, text(t));
+  const sc = (t: string) => tag('char', { style: 'sc' }, text(t));
+  assertEquals(
+    parseChapter([
+      para('d', text('A servant of the '), nd('Lord'), text('.')),
+      para('q1', v('1'), text('The '), nd('Lord’s'), text(' word to my Lord: '), tag('char', { style: 'wj' }, nd('God')), text('.')),
+      para('q1', v('2'), text('The '), sc('Lord'), text(', '), sc('Other words'), text(', '), v('3'), text('still the same.')),
+    ]),
+    [
+      { verse: 1, text: 'The LORD’s word to my Lord: GOD.', heading: 'A servant of the LORD.' },
+      { verse: 2, text: 'The LORD, Other words,', newLine: true },
+      { verse: 3, text: 'still the same.' },
     ],
   );
 });
@@ -39,7 +56,7 @@ Deno.test('a verse that carries on after a paragraph break, and a heading before
     ]),
     [
       { verse: 7, text: 'One.\nTwo.' },
-      { verse: 8, text: 'Three.', heading: 'New section' },
+      { verse: 8, text: 'Three.', newLine: true, heading: 'New section' },
     ],
   );
 });
@@ -58,7 +75,7 @@ Deno.test('a heading or speaker label inside a verse stays where it was printed'
     ]),
     [
       { verse: 4, text: 'first\nSpeaker B\nsecond', heading: 'Speaker A' },
-      { verse: 5, text: 'five\nA closing note.', heading: 'Before five' },
+      { verse: 5, text: 'five\nA closing note.', newLine: true, heading: 'Before five' },
     ],
   );
 });
@@ -87,7 +104,7 @@ Deno.test('footnotes and acrostic letters never end up in a verse; unknown tags 
   ]);
   assertEquals(got, [
     { verse: 8, text: 'Eight.' },
-    { verse: 9, text: 'Nine.\nTribe 100', heading: 'BETH' },
+    { verse: 9, text: 'Nine.\nTribe 100', newLine: true, heading: 'BETH' },
   ]);
 });
 

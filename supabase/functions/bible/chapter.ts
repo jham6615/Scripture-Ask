@@ -4,13 +4,16 @@
 // The text must reach the reader unchanged (API.Bible's terms forbid altering it), so this only splits it
 // into verses and tidies spacing: poetry and paragraph breaks become line breaks, section headings and
 // psalm titles are kept apart as `heading`, and footnotes are skipped (we don't ask for them either). A
-// heading printed in the middle of a verse stays there, on its own line.
+// heading printed in the middle of a verse stays there, on its own line. God's name, which the publisher
+// prints in small capitals, comes as "Lord" plus a style: it's written LORD, so it still differs from "Lord".
 
 export type ChapterVerse = {
   verse: number;
   /** Last verse of a merged range: the NLT prints Numbers 1:20-21 as one block. */
   verseEnd?: number;
   text: string;
+  /** The verse starts a new line of poetry or a new paragraph. */
+  newLine?: true;
   /** Section heading or psalm title printed above this verse. */
   heading?: string;
 };
@@ -28,8 +31,20 @@ const tidy = (s: string) =>
     .replace(/\n{2,}/g, '\n')
     .trim();
 
-const plainText = (nodes: Node[] = []): string =>
-  nodes.map((n) => (n.name === 'note' ? '' : n.type === 'text' ? (n.text ?? '') : plainText(n.items))).join('');
+/** The name of God: USFM has a style for it (nd), but some versions use plain small capitals (sc). */
+const isDivineName = (n: Node) =>
+  n.attrs?.style === 'nd' || (n.attrs?.style === 'sc' && /^\s*(Lord|God)(['’]s)?\s*$/.test(plainText(n.items)));
+/** A possessive ending stays small: LORD’s. */
+const capitals = (s: string) => s.toUpperCase().replace(/(['’])S\b/g, '$1s');
+
+const plainText = (nodes: Node[] = [], divine = false): string =>
+  nodes
+    .map((n) => {
+      if (n.name === 'note') return '';
+      if (n.type !== 'text') return plainText(n.items, divine || isDivineName(n));
+      return divine ? capitals(n.text ?? '') : (n.text ?? '');
+    })
+    .join('');
 
 export function parseChapter(content: unknown): ChapterVerse[] {
   if (!Array.isArray(content)) throw new Error('unexpected chapter format');
@@ -37,7 +52,7 @@ export function parseChapter(content: unknown): ChapterVerse[] {
   let current: ChapterVerse | null = null;
   let heading = '';
 
-  const walk = (nodes: Node[] = []) => {
+  const walk = (nodes: Node[] = [], divine = false) => {
     for (const n of nodes) {
       if (n.name === 'note' || n.name === 'chapter') continue;
       if (n.name === 'verse') {
@@ -46,7 +61,9 @@ export function parseChapter(content: unknown): ChapterVerse[] {
         const verse = Number(m[1]);
         // A verse printed in two parts (4a, 4b) carries on as one.
         if (current?.verse === verse) continue;
+        const newLine = current !== null && /\n\s*$/.test(current.text);
         current = { verse, text: '' };
+        if (newLine) current.newLine = true;
         if (m[2] && Number(m[2]) > verse) current.verseEnd = Number(m[2]);
         if (heading) current.heading = tidy(heading);
         heading = '';
@@ -57,12 +74,13 @@ export function parseChapter(content: unknown): ChapterVerse[] {
           current.text += `${heading}\n`;
           heading = '';
         }
-        if (current) current.text += n.text ?? '';
-        else if ((n.text ?? '').trim()) heading += `\n${n.text}`; // text before verse 1: never drop it
+        const text = divine ? capitals(n.text ?? '') : (n.text ?? '');
+        if (current) current.text += text;
+        else if (text.trim()) heading += `\n${text}`; // text before verse 1: never drop it
       } else {
         // Table cells and rows have no spacing of their own.
         if (current && (n.name === 'cell' || n.name === 'row')) current.text += n.name === 'row' ? '\n' : ' ';
-        walk(n.items);
+        walk(n.items, divine || isDivineName(n));
       }
     }
   };

@@ -12,6 +12,10 @@ verify_jwt = false
 [functions.bible]
 verify_jwt = false
 
+# Notification sign-ups, from signed-out readers too. Only stores or deletes a phone's own token.
+[functions.push]
+verify_jwt = false
+
 # Stripe calls this webhook directly (no Supabase JWT); we verify the Stripe signature inside instead.
 [functions.stripe-webhook]
 verify_jwt = false
