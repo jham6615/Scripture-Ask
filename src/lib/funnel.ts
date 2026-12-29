@@ -13,7 +13,8 @@
 //   fn_pw         Premium screen views from this install
 //   fn_pw_src     what opened the Premium screen most recently (ask, hint, upgrade_card, account, server,
 //                 version, other)
-//   fn_pw_offer   what the Premium screen offered most recently: trial, regular or unclear (see paywall.tsx)
+//   fn_pw_offer   what the Premium screen offered most recently: trial, regular, unclear, or
+//                 failed:<code> when the plans couldn't be loaded (see paywall.tsx)
 //   fn_consent_shown  ISO time the AI-permission sheet was first shown
 //   fn_consent    "agreed", "declined" or "dismissed" (closed without answering), with fn_consent_at
 //   fn_signin_pw  ISO time sign-in was started from the Premium screen
@@ -127,7 +128,7 @@ export function trackPaywallView(source: PaywallSource): void {
 }
 
 /** Which offer the Premium screen showed, once its plans have loaded. */
-export function trackPaywallOffer(offer: 'trial' | 'regular' | 'unclear'): void {
+export function trackPaywallOffer(offer: 'trial' | 'regular' | 'unclear' | `failed:${string}`): void {
   void load().then(() => {
     counters.pwOffer = offer;
     save();

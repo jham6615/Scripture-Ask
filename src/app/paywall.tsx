@@ -185,12 +185,21 @@ export default function PaywallScreen() {
   // the moment of purchase — that account is the source of truth and unlocks premium on every platform
   // (including the server-side AI check).
   const signedIn = !!session;
-  const [licensedNames, setLicensedNames] = useState<string[]>([]);
+  /** Copyrighted versions Premium adds. The abbreviation comes first: more people know "NLT" than the full name. */
+  const [licensed, setLicensed] = useState<{ abbr: string; label: string }[]>([]);
   useEffect(() => {
-    fetchLicensedVersions().then((list) => mounted.current && setLicensedNames(list.map((v) => v.name)));
+    fetchLicensedVersions().then((list) => {
+      if (!mounted.current) return;
+      setLicensed(list.map((v) => ({ abbr: v.code.toUpperCase(), label: `${v.code.toUpperCase()} (${v.name})` })));
+    });
   }, []);
-  const benefits = [...BENEFITS.slice(0, -1), ...licensedNames.map((n) => `Read the ${n}`), ...BENEFITS.slice(-1)];
   const params = useLocalSearchParams<{ source?: string }>();
+  // Someone who came for a Bible version (the version list, What's new) sees that version first.
+  const forVersion = params.source === 'version' && licensed.length > 0;
+  const versionBenefits = licensed.map((v) => `Read the ${v.label}`);
+  const benefits = forVersion
+    ? [...versionBenefits, ...BENEFITS]
+    : [...BENEFITS.slice(0, -1), ...versionBenefits, ...BENEFITS.slice(-1)];
 
   // Funnel: count the view (once per open) with what opened it.
   useEffect(() => {
@@ -222,16 +231,20 @@ export default function PaywallScreen() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  /** Why the plans couldn't be loaded; shown as a small code so support can tell what happened. */
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     if (isWeb || !ready) return;
     let active = true;
     setLoading(true);
     getCurrentOffering()
-      .then(nativePlans)
-      .then((list) => {
+      .then(async ({ offering, problem: why }) => ({ list: await nativePlans(offering), why }))
+      .then(({ list, why }) => {
         if (!active) return;
         setNativeList(list);
+        setProblem(list.length > 0 ? null : (why ?? 'none'));
+        if (list.length === 0) trackPaywallOffer(`failed:${why ?? 'none'}`);
         if (list.length > 0) {
           trackPaywallOffer(list.some((p) => p.trial) ? 'trial' : list.every((p) => p.paysNow) ? 'regular' : 'unclear');
         }
@@ -391,15 +404,23 @@ export default function PaywallScreen() {
   const canBuy = !busy && (isWeb || !signedIn || !!plan?.pkg);
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background, paddingTop: insets.top + Spacing.five }]}>
+    <View
+      style={[
+        styles.container,
+        // iOS page sheets start below the status bar.
+        { backgroundColor: theme.background, paddingTop: Platform.OS === 'ios' ? Spacing.five : insets.top + Spacing.five },
+      ]}
+    >
       {/* Everything scrolls together, so on a small phone or with large text nothing is cut off. */}
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.content}>
         <Text style={[styles.kicker, { color: theme.textSecondary }]}>EASY BIBLE PREMIUM</Text>
-        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>Go deeper into every passage.</Text>
+        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>
+          {forVersion ? `Read the ${licensed[0].abbr}.` : 'Go deeper into every passage.'}
+        </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          {licensedNames.length > 0
-            ? `Many Bible versions are always free. Premium adds the ${licensedNames.join(' and the ')} and the AI study partner, so you can keep going after your free question.`
+          {licensed.length > 0
+            ? `Many Bible versions are always free. Premium adds the ${licensed.map((v) => v.label).join(', the ')} and the AI study partner, so you can keep going after your free question.`
             : 'Scripture is always free. Premium unlocks the AI study partner, so you can keep going after your free question.'}
         </Text>
 
@@ -424,11 +445,15 @@ export default function PaywallScreen() {
         ) : !plan ? (
           <>
             <Text style={[styles.note, { color: theme.textSecondary }]}>
-              Couldn’t load the plans. Check your connection and try again.
+              The App Store didn’t send the plans and prices. Please try again in a moment.{problem ? ` (${problem})` : ''}
             </Text>
             {!isWeb ? (
-              <Pressable onPress={() => setLoadAttempt((n) => n + 1)} style={styles.linkBtn}>
-                <Text style={[styles.link, { color: theme.text }]}>Try again</Text>
+              <Pressable
+                onPress={() => setLoadAttempt((n) => n + 1)}
+                accessibilityRole="button"
+                style={[styles.primary, { backgroundColor: theme.text }]}
+              >
+                <Text style={[styles.primaryText, { color: theme.background }]}>Try again</Text>
               </Pressable>
             ) : null}
           </>

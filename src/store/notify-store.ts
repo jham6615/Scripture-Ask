@@ -1,6 +1,6 @@
-// Notifications about new Bible versions and features (iPhone only). Off until the reader turns them on: the
-// "What's new" sheet and the ⋯ menu say what they're for before iOS asks, and the menu turns them off again
-// (App Review 4.5.4). Our server keeps only this phone's push token, without the account; turning
+// Notifications about new Bible versions and features (iPhone only). Off until the reader allows them: the
+// "What's new" sheet (its switch starts on) and the ⋯ menu say what they're for before iOS asks, and the menu
+// turns them off again (App Review 4.5.4). Our server keeps only this phone's push token, without the account; turning
 // notifications off deletes it. Announcements are sent with scripts/announce.ts in the server repo.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -36,6 +36,8 @@ type NotifyState = {
    * won't ask again and only the Settings app can allow them.
    */
   turnOn: () => Promise<'on' | 'declined' | 'blocked'>;
+  /** True until the reader has made a choice here, as long as iOS can still ask them. */
+  undecided: () => Promise<boolean>;
   /** Remembers the choice while the reader goes to Settings to allow notifications; sync() does the rest. */
   wantOnReturn: () => Promise<void>;
   turnOff: () => Promise<void>;
@@ -121,6 +123,13 @@ export const useNotifyStore = create<NotifyState>((set) => ({
     return 'on';
   },
 
+  undecided: async () => {
+    if (!notificationsSupported) return false;
+    if ((await AsyncStorage.getItem(STORAGE_KEY)) !== null) return false;
+    const permission = await Notifications.getPermissionsAsync();
+    return allowed(permission) || permission.canAskAgain;
+  },
+
   wantOnReturn: async () => write({ ...(await read()), wanted: true }),
 
   turnOff: async () => {
@@ -130,7 +139,7 @@ export const useNotifyStore = create<NotifyState>((set) => ({
     // The second line keeps expo-notifications from signing the phone up again at the next launch.
     await Notifications.unregisterForNotificationsAsync().catch(() => {});
     await Notifications.setAutoServerRegistrationEnabledAsync(false).catch(() => {});
-    await enqueue();
+    void enqueue(); // like turnOn: the screen never waits for our server
   },
 
   sync: () => {

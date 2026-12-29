@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,7 +14,8 @@ import { useVersionStore } from '@/store/versions-store';
 
 /**
  * "What's new": comes up once by itself after an update (useWhatsNew), and when an announcement about the
- * version is tapped. Also where notifications are offered: the switch is off until the reader turns it on.
+ * version is tapped. Also where notifications are offered. For someone who hasn't chosen yet the switch starts
+ * on, and leaving the sheet asks iOS, so nothing is sent without Apple's own "Allow" (App Review 4.5.4).
  */
 export default function WhatsNewScreen() {
   const theme = useTheme();
@@ -23,6 +24,12 @@ export default function WhatsNewScreen() {
   const isPremium = useSubscriptionStore((s) => s.isPremium);
   const notifyOn = useNotifyStore((s) => s.on);
   const [asking, setAsking] = useState(false);
+  /** The switch while nothing has been chosen yet; null once the choice is made (then the store has it). */
+  const [firstChoice, setFirstChoice] = useState<boolean | null>(null);
+  const pendingChoice = useRef<boolean | null>(null);
+  useEffect(() => {
+    pendingChoice.current = firstChoice;
+  }, [firstChoice]);
 
   useEffect(() => {
     markWhatsNewSeen();
@@ -32,6 +39,36 @@ export default function WhatsNewScreen() {
   useEffect(() => {
     if (tapped) useWhatsNewStore.setState({ tapped: false });
   }, [tapped]);
+
+  useEffect(() => {
+    let open = true;
+    useNotifyStore
+      .getState()
+      .undecided()
+      .then((undecided) => open && undecided && setFirstChoice(true))
+      .catch(() => {});
+    return () => {
+      open = false;
+    };
+  }, []);
+
+  /** Leaving the sheet makes the first choice: on = iOS asks now; off = remembered, and iOS never asks. */
+  const settle = useCallback(async () => {
+    const choice = pendingChoice.current;
+    pendingChoice.current = null;
+    if (choice === null) return;
+    if (choice) await turnOnNotifications();
+    else await useNotifyStore.getState().turnOff();
+  }, []);
+  // Swiped down instead of using a button.
+  useEffect(() => () => void settle().catch(() => {}), [settle]);
+
+  const leave = async (go: () => void) => {
+    if (asking) return;
+    setAsking(true);
+    await settle().catch(() => {});
+    go();
+  };
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -45,6 +82,10 @@ export default function WhatsNewScreen() {
   };
 
   const setNotify = async (value: boolean) => {
+    if (firstChoice !== null) {
+      setFirstChoice(value);
+      return;
+    }
     setAsking(true);
     try {
       if (value) await turnOnNotifications();
@@ -67,17 +108,20 @@ export default function WhatsNewScreen() {
       ]}
     >
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollBody}>
-        <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>{WHATS_NEW.title}</Text>
+        <View>
+          <Text style={[styles.kicker, { color: theme.textSecondary }]}>{WHATS_NEW.kicker}</Text>
+          <Text style={[styles.title, { color: theme.text, fontFamily: Fonts.serif }]}>{WHATS_NEW.title}</Text>
+        </View>
         <Text style={[styles.body, { color: theme.text }]}>{isPremium ? WHATS_NEW.premiumBody : WHATS_NEW.body}</Text>
         <Text style={[styles.body, { color: theme.textSecondary }]}>{WHATS_NEW.also}</Text>
         {notificationsSupported ? (
-          <View style={[styles.notify, { backgroundColor: theme.backgroundElement }]}>
+          <View style={[styles.notify, { borderColor: theme.backgroundSelected }]}>
             <View style={styles.notifyText}>
               <Text style={[styles.notifyTitle, { color: theme.text }]}>{NOTIFY_TITLE}</Text>
               <Text style={[styles.notifyDetail, { color: theme.textSecondary }]}>{NOTIFY_DETAIL}</Text>
             </View>
             <Switch
-              value={notifyOn}
+              value={firstChoice ?? notifyOn}
               onValueChange={setNotify}
               disabled={asking}
               accessibilityLabel={NOTIFY_TITLE}
@@ -87,12 +131,12 @@ export default function WhatsNewScreen() {
         ) : null}
       </ScrollView>
 
-      <Pressable onPress={primary} accessibilityRole="button" style={[styles.primary, { backgroundColor: theme.text }]}>
+      <Pressable onPress={() => leave(primary)} accessibilityRole="button" style={[styles.primary, { backgroundColor: theme.text }]}>
         <Text style={[styles.primaryText, { color: theme.background }]} maxFontSizeMultiplier={BUTTON_MAX_SCALE}>
           {isPremium ? 'Read the NLT' : 'See Premium'}
         </Text>
       </Pressable>
-      <Pressable onPress={close} accessibilityRole="button" style={styles.secondary} hitSlop={8}>
+      <Pressable onPress={() => leave(close)} accessibilityRole="button" style={styles.secondary} hitSlop={8}>
         <Text style={[styles.secondaryText, { color: theme.textSecondary }]} maxFontSizeMultiplier={BUTTON_MAX_SCALE}>
           Close
         </Text>
@@ -108,9 +152,10 @@ const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: Spacing.four, gap: Spacing.three },
   scroll: { flex: 1 },
   scrollBody: { gap: Spacing.three, width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center' },
+  kicker: { fontSize: 13, fontWeight: '700', letterSpacing: 1, marginBottom: Spacing.one },
   title: { fontSize: 24, fontWeight: '700' },
   body: { fontSize: 16, lineHeight: 23 },
-  notify: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, borderRadius: 14, padding: Spacing.three, marginTop: Spacing.two },
+  notify: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, borderWidth: 1, borderRadius: 14, padding: Spacing.three, marginTop: Spacing.two },
   notifyText: { flex: 1, gap: Spacing.one },
   notifyTitle: { fontSize: 16, fontWeight: '600' },
   notifyDetail: { fontSize: 13, lineHeight: 18 },

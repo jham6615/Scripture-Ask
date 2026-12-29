@@ -25,7 +25,7 @@ export const PREMIUM_ENTITLEMENT = 'premium';
 /** Platform gate (no web SDK). Real native availability is confirmed at configure() time. */
 export const purchasesSupported = Platform.OS === 'ios' || Platform.OS === 'android';
 
-type PurchaseError = { userCancelled?: boolean | null; message?: string };
+type PurchaseError = { userCancelled?: boolean | null; message?: string; code?: string };
 
 let configured = false;
 let nativeReady = false;
@@ -110,15 +110,32 @@ export async function identifyUser(userId: string | null): Promise<boolean> {
   }
 }
 
-/** The offering marked "current" in RevenueCat (our `default` offering), or null. */
-export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
-  if (!nativeReady) return null;
-  try {
-    const offerings = await Purchases.getOfferings();
-    return offerings.current ?? null;
-  } catch {
-    return null;
+/** Waits before the second and third try. The App Store often answers right after a first miss. */
+const OFFERING_RETRY_MS = [1000, 3000];
+const OFFERING_TIMEOUT_MS = 5000;
+
+/**
+ * The offering marked "current" in RevenueCat (our `default` offering). When it can't be loaded after a few
+ * tries, `problem` says why: RevenueCat's error code ("23" = the App Store returned no products, "2" = App
+ * Store trouble, "10" or "35" = no connection), "timeout", or "none" (no current offering).
+ */
+export async function getCurrentOffering(): Promise<{ offering: PurchasesOffering | null; problem?: string }> {
+  if (!nativeReady) return { offering: null, problem: 'none' };
+  const load = async (): Promise<{ offering: PurchasesOffering | null; problem?: string }> => {
+    try {
+      const { current } = await Purchases.getOfferings();
+      return current?.availablePackages.length ? { offering: current } : { offering: null, problem: 'none' };
+    } catch (e) {
+      return { offering: null, problem: (e as PurchaseError)?.code ?? 'unknown' };
+    }
+  };
+  let result = await withTimeout(load(), OFFERING_TIMEOUT_MS, { offering: null, problem: 'timeout' });
+  for (const wait of OFFERING_RETRY_MS) {
+    if (result.offering) break;
+    await new Promise((r) => setTimeout(r, wait));
+    result = await withTimeout(load(), OFFERING_TIMEOUT_MS, { offering: null, problem: 'timeout' });
   }
+  return result;
 }
 
 /**
